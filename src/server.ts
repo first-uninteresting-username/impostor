@@ -4,10 +4,11 @@ import { Room, RuleError, type View } from "./game";
 
 export type ServerMessage =
   | { t: "welcome"; token: string }
-  | { t: "state"; room: View | null }
+  | { t: "state"; room: View | null; resume?: { code: string; roundNo: number } | null }
+  | { t: "pong" }
   | { t: "error"; message: string };
 
-type Session = { id: string; token: string; room: Room | null; ws: ServerWebSocket<Data> | null; lastSeen: number };
+type Session = { id: string; token: string; room: Room | null; last: Room | null; ws: ServerWebSocket<Data> | null; lastSeen: number };
 type Data = { session: Session | null; budget: number; refilled: number };
 
 const MAX_ROOMS = 2_000;
@@ -20,7 +21,10 @@ const secureRandom = () => crypto.getRandomValues(new Uint32Array(1))[0]! / 2 **
 const send = (ws: ServerWebSocket<Data> | null, m: ServerMessage) => { ws?.send(JSON.stringify(m)); };
 
 function broadcast(room: Room) {
-  for (const p of room.players) send(byId.get(p.id)?.ws ?? null, { t: "state", room: room.view(p.id) });
+  for (const p of room.players) {
+    const s = byId.get(p.id);
+    if (s?.room === room) send(s.ws, { t: "state", room: room.view(p.id) });
+  }
 }
 function createRoom() {
   if (rooms.size >= MAX_ROOMS) throw new RuleError("Serwer jest pełny, spróbuj za chwilę");
@@ -32,11 +36,34 @@ function createRoom() {
   return room;
 }
 
-function leave(s: Session) {
+/** The room this player left but can still return to. */
+const seat = (s: Session) => (s.last && rooms.get(s.last.code) === s.last && s.last.has(s.id) ? s.last : null);
+
+function sendHome(s: Session) {
+  const last = seat(s);
+  send(s.ws, { t: "state", room: null, resume: last && { code: last.code, roundNo: last.roundNo } });
+}
+
+function enter(s: Session, room: Room) {
+  if (s.room && s.room !== room) exit(s);
+  s.room = s.last = room;
+  room.setConnected(s.id, true, Date.now());
+  broadcast(room);
+}
+
+function exit(s: Session) {
   const room = s.room;
   if (!room) return;
   s.room = null;
-  room.leave(s.id);
+  room.exit(s.id, Date.now());
+  broadcast(room);
+}
+
+/** Takes the seat away for good. */
+function remove(room: Room, id: string) {
+  room.leave(id);
+  const s = byId.get(id);
+  if (s?.room === room) { s.room = null; sendHome(s); }
   if (room.players.length) broadcast(room);
   else rooms.delete(room.code);
 }
@@ -49,7 +76,7 @@ function handle(ws: ServerWebSocket<Data>, m: Record<string, unknown>) {
     if (ws.data.session) return;
     let s = sessions.get(str(m.token));
     if (!s) {
-      s = { id: crypto.randomUUID(), token: crypto.randomUUID(), room: null, ws: null, lastSeen: now };
+      s = { id: crypto.randomUUID(), token: crypto.randomUUID(), room: null, last: null, ws: null, lastSeen: now };
       sessions.set(s.token, s);
       byId.set(s.id, s);
     }
@@ -58,13 +85,23 @@ function handle(ws: ServerWebSocket<Data>, m: Record<string, unknown>) {
     ws.data.session = s;
     old?.close(4000, "replaced");
     send(ws, { t: "welcome", token: s.token });
-    if (s.room) { s.room.setConnected(s.id, true, now); broadcast(s.room); }
-    else send(s.ws, { t: "state", room: null });
-    return;
+    // The page can ask for a room by its link: go back to a seat there, or offer to join.
+    const asked = rooms.get(str(m.code).toUpperCase());
+    if (asked?.has(s.id)) return enter(s, asked);
+    if (asked && s.room) exit(s);
+    if (s.room) return enter(s, s.room);
+    return sendHome(s);
   }
+  if (m.t === "ping") return send(ws, { t: "pong" });
   const s = ws.data.session;
   if (!s) return;
 
+  if (m.t === "resume") {
+    const last = seat(s);
+    if (last) return enter(s, last);
+    sendHome(s);
+    throw new RuleError("Tego pokoju już nie ma");
+  }
   if (m.t === "create" || m.t === "join") {
     const name = str(m.name).replace(/[\p{C}\s]+/gu, " ").trim().slice(0, 14);
     if (!name) throw new RuleError("Najpierw wpisz swój nick");
@@ -72,32 +109,34 @@ function handle(ws: ServerWebSocket<Data>, m: Record<string, unknown>) {
     if (m.t === "join") {
       room = rooms.get(str(m.code).trim().toUpperCase());
       if (!room) throw new RuleError("Tego pokoju już nie ma");
-      if (room === s.room) return;
+      if (room.has(s.id)) return enter(s, room);
       if (room.full) throw new RuleError("Ten pokój jest pełny");
     }
-    leave(s);
     room ??= createRoom();
-    room.join(s.id, name);
-    s.room = room;
-    return broadcast(room);
+    room.join(s.id, name, m.color as number);
+    return enter(s, room);
   }
-  if (m.t === "leave") { leave(s); return send(s.ws, { t: "state", room: null }); }
+  if (m.t === "leave") { exit(s); return sendHome(s); }
 
   const room = s.room;
   if (!room) return;
   switch (m.t) {
+    case "color": room.recolor(s.id, m.color as number); break;
     case "start": room.start(s.id); break;
-    case "settings": room.configure(s.id, { mode: m.mode as never, showCategory: m.showCategory as boolean, lastGuess: m.lastGuess as boolean, categories: m.categories as never }); break;
+    case "settings": room.configure(s.id, { mode: m.mode as never, text: m.text as boolean, showCategory: m.showCategory as boolean, lastGuess: m.lastGuess as boolean, categories: m.categories as never }); break;
+    case "clue": room.clue(s.id, str(m.text)); break;
+    case "skipClue": room.skipClue(s.id); break;
+    case "chat": room.say(s.id, str(m.text)); break;
+    case "guess": room.writeGuess(s.id, str(m.text)); break;
     case "openVote": room.openVote(s.id); break;
     case "vote": room.vote(s.id, str(m.target)); break;
     case "closeVote": room.closeVote(s.id); break;
     case "judge": room.judge(s.id, m.correct === true); break;
     case "kick": {
-      const target = byId.get(str(m.target));
-      if (room.host !== s.id || !target || target === s || target.room !== room) return;
-      leave(target);
-      send(target.ws, { t: "state", room: null });
-      return send(target.ws, { t: "error", message: "Gospodarz usunął cię z pokoju" });
+      const id = str(m.target), ws = byId.get(id)?.room === room ? byId.get(id)!.ws : null;
+      if (room.host !== s.id || id === s.id || !room.has(id)) return;
+      remove(room, id);
+      return send(ws, { t: "error", message: "Gospodarz usunął cię z pokoju" });
     }
     default: return;
   }
@@ -148,9 +187,9 @@ const server = Bun.serve<Data>({
 
 setInterval(() => {
   const now = Date.now();
-  for (const room of rooms.values()) for (const id of room.expired(now)) leave(byId.get(id)!);
+  for (const room of rooms.values()) for (const id of room.expired(now)) remove(room, id);
   for (const s of sessions.values())
-    if (!s.ws && !s.room && now - s.lastSeen > 60_000) { sessions.delete(s.token); byId.delete(s.id); }
+    if (!s.ws && !s.room && !seat(s) && now - s.lastSeen > 60_000) { sessions.delete(s.token); byId.delete(s.id); }
 }, 500);
 
 console.log(`Impostor on ${server.url}`);

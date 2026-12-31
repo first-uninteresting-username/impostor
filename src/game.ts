@@ -1,6 +1,7 @@
 // All game rules live here. The game is played out loud, in person: phones deal the cards,
 // collect the votes and keep score. No sockets in this file.
 import { ALL_CATEGORIES, type Category } from "./categories";
+import { COLORS } from "./colors";
 import { WORDS } from "./words";
 
 export const RULES = {
@@ -8,17 +9,20 @@ export const RULES = {
   maxPlayers: 16,
   /** Suggested rounds of clues before the vote. */
   clueRounds: (players: number) => (players <= 6 ? 2 : 1),
-  points: { impostorEscapes: 2, impostorGuesses: 2, correctVote: 1 },
-  /** Phones lock while people talk, so a disconnected player keeps the seat for long. */
-  seatMs: 15 * 60_000,
+  /** Like Dixit: every vote scores on its own, and nobody's result cancels anyone else's points. */
+  points: { correctVote: 3, fooledVoter: 1, impostorGuesses: 3 },
+  /** How long a player who left, or whose phone is locked, can come back to the same seat. */
+  seatMs: 2 * 60 * 60_000,
 };
 
 export type Phase = "lobby" | "talk" | "vote" | "guess" | "results";
 /** classic: the impostor knows, and has no word. unaware: they get another word and are not told. */
 export type Mode = "classic" | "unaware";
-export type Settings = { mode: Mode; showCategory: boolean; lastGuess: boolean; categories: Category[] };
+/** text: clues, discussion and the last guess are typed, for players who are away or can't hear well. */
+export type Settings = { mode: Mode; text: boolean; showCategory: boolean; lastGuess: boolean; categories: Category[] };
 export type Outcome = "escaped" | "guessed" | "caught" | "impostor-left" | "too-few";
-type Player = { id: string; name: string; score: number; goneSince: number | null };
+/** out: left on purpose, so the game doesn't wait for them. goneSince alone: the phone is locked. */
+type Player = { id: string; name: string; color: number; score: number; goneSince: number | null; out: boolean };
 type Round = {
   category: Category;
   word: string;
@@ -29,18 +33,28 @@ type Round = {
   starter: string;
   active: string[];
   votes: Map<string, string>;
+  gained: Map<string, number>;
+  /** Text mode only: whose clue is next, and what was written. */
+  turns: string[];
+  clues: { id: string; name: string; text: string | null }[];
+  guess: string | null;
   outcome: Outcome | null;
 };
 
+const norm = (s: string) => s.toLowerCase().replaceAll("ł", "l").normalize("NFKD").replace(/[^\p{L}\p{N}]/gu, "");
+
 /** A rule was broken; the message is shown to the player. */
 export class RuleError extends Error {}
+
+const validColor = (c: unknown): c is number => Number.isInteger(c) && (c as number) in COLORS;
 
 export class Room {
   players: Player[] = [];
   phase: Phase = "lobby";
   round: Round | null = null;
   roundNo = 0;
-  settings: Settings = { mode: "classic", showCategory: true, lastGuess: true, categories: ALL_CATEGORIES };
+  chat: { id: string; name: string; text: string }[] = [];
+  settings: Settings = { mode: "classic", text: false, showCategory: true, lastGuess: true, categories: ALL_CATEGORIES };
   private used = new Set<string>();
 
   constructor(readonly code: string, private random: () => number = Math.random) {}
@@ -53,32 +67,55 @@ export class Room {
   private name(id: string) { return this.players.find((p) => p.id === id)?.name ?? "?"; }
   private needHost(id: string) { if (id !== this.host) throw new RuleError("To może zrobić tylko gospodarz"); }
 
-  join(id: string, wanted: string) {
+  has(id: string) { return this.players.some((p) => p.id === id); }
+
+  join(id: string, wanted: string, color?: number) {
     if (this.full) throw new RuleError("Ten pokój jest pełny");
     let name = wanted;
     for (let n = 2; this.players.some((p) => p.name.toLowerCase() === name.toLowerCase()); n++) name = `${wanted} ${n}`;
-    this.players.push({ id, name, score: 0, goneSince: null });
+    const free = COLORS.findIndex((_, i) => !this.players.some((p) => p.color === i));
+    this.players.push({ id, name, color: validColor(color) ? color : Math.max(0, free), score: 0, goneSince: null, out: false });
   }
 
   setConnected(id: string, connected: boolean, now: number) {
     const p = this.players.find((p) => p.id === id);
-    if (p) p.goneSince = connected ? null : now;
+    if (!p) return;
+    p.goneSince = connected ? null : now;
+    if (connected) p.out = false;
+  }
+
+  /** Left the game, but the seat, the points and the running round stay as they are. */
+  exit(id: string, now: number) {
+    const p = this.players.find((p) => p.id === id);
+    if (!p) return;
+    p.goneSince = now;
+    p.out = true;
+    this.skipAbsent();
+    this.checkVotes();
+  }
+
+  recolor(id: string, color: number) {
+    const p = this.players.find((p) => p.id === id);
+    if (p && validColor(color)) p.color = color;
   }
 
   expired(now: number) {
     return this.players.filter((p) => p.goneSince !== null && now - p.goneSince >= RULES.seatMs).map((p) => p.id);
   }
 
+  /** Gives the seat up for good: removed by the host, or away for too long. */
   leave(id: string) {
     this.players = this.players.filter((p) => p.id !== id);
     const r = this.round;
     if (!r || this.between || !r.active.includes(id)) return;
     r.active = r.active.filter((x) => x !== id);
     r.votes.delete(id);
+    r.turns = r.turns.filter((x) => x !== id);
     for (const [voter, target] of r.votes) if (target === id) r.votes.delete(voter);
     if (id === r.impostor) return this.finish("impostor-left");
     if (r.active.length < RULES.minPlayers) return this.finish("too-few");
     if (r.starter === id) r.starter = this.pick(r.active);
+    this.skipAbsent();
     this.checkVotes();
   }
 
@@ -86,6 +123,7 @@ export class Room {
     this.needHost(id);
     if (!this.between) throw new RuleError("Zasady można zmienić między rundami");
     if (s.mode === "classic" || s.mode === "unaware") this.settings.mode = s.mode;
+    if (typeof s.text === "boolean") this.settings.text = s.text;
     if (typeof s.showCategory === "boolean") this.settings.showCategory = s.showCategory;
     if (typeof s.lastGuess === "boolean") this.settings.lastGuess = s.lastGuess;
     if (Array.isArray(s.categories)) {
@@ -98,7 +136,7 @@ export class Room {
   start(id: string) {
     this.needHost(id);
     if (!this.between) throw new RuleError("Runda już trwa");
-    const active = this.players.map((p) => p.id);
+    const active = this.players.filter((p) => !p.out).map((p) => p.id);
     if (active.length < RULES.minPlayers) throw new RuleError(`Minimalna liczba graczy: ${RULES.minPlayers}`);
     const all = this.settings.categories.flatMap((category) => WORDS[category].map((word) => ({ category, word })));
     let pool = all.filter((x) => !this.used.has(x.word));
@@ -107,9 +145,57 @@ export class Room {
     this.used.add(word);
     const decoy = this.settings.mode === "unaware" ? this.pick(WORDS[category].filter((w) => w !== word)) : null;
     const impostor = this.pick(active);
-    this.round = { category, word, decoy, impostor, impostorName: this.name(impostor), starter: this.pick(active), active, votes: new Map(), outcome: null };
+    const starter = this.pick(active);
+    const from = active.indexOf(starter), order = [...active.slice(from), ...active.slice(0, from)];
+    const turns = this.settings.text ? Array.from({ length: RULES.clueRounds(active.length) }, () => order).flat() : [];
+    this.round = { category, word, decoy, impostor, impostorName: this.name(impostor), starter, active, turns, clues: [], guess: null, votes: new Map(), gained: new Map(), outcome: null };
     this.roundNo++;
     this.phase = "talk";
+  }
+
+  /** The game never waits for the clue of somebody who left. */
+  private skipAbsent() {
+    const r = this.round;
+    while (r?.turns.length && this.players.find((p) => p.id === r.turns[0])?.out) this.addClue(null);
+  }
+
+  private addClue(text: string | null) {
+    const r = this.round!, id = r.turns.shift()!;
+    r.clues.push({ id, name: this.name(id), text });
+  }
+
+  clue(id: string, raw: string) {
+    const r = this.round;
+    if (this.phase !== "talk" || !r || r.turns[0] !== id) throw new RuleError("To nie twoja kolej");
+    const text = raw.trim();
+    if (!/^[\p{L}\p{M}\p{N}'’-]{1,24}$/u.test(text) || !norm(text)) throw new RuleError("Tylko jedno słowo");
+    if (r.clues.some((c) => c.text && norm(c.text) === norm(text))) throw new RuleError("To słowo już padło");
+    // Only ever compare with the word this player can see, so that a refusal reveals nothing.
+    const own = id === r.impostor ? r.decoy : r.word;
+    if (own && norm(text).includes(norm(own))) throw new RuleError("Nie możesz użyć swojego słowa z karty");
+    this.addClue(text);
+    this.skipAbsent();
+  }
+
+  skipClue(id: string) {
+    this.needHost(id);
+    if (this.phase !== "talk" || !this.round?.turns.length) return;
+    this.addClue(null);
+    this.skipAbsent();
+  }
+
+  say(id: string, raw: string) {
+    const text = raw.trim().slice(0, 200);
+    if (!this.settings.text || !text || !this.has(id)) return;
+    this.chat.push({ id, name: this.name(id), text });
+    if (this.chat.length > 100) this.chat.shift();
+  }
+
+  writeGuess(id: string, raw: string) {
+    const r = this.round;
+    if (this.phase !== "guess" || id !== r?.impostor) throw new RuleError("Zgaduje tylko impostor");
+    if (r.guess) throw new RuleError("Masz tylko jedną próbę");
+    r.guess = raw.trim().slice(0, 40) || null;
   }
 
   openVote(id: string) {
@@ -135,7 +221,10 @@ export class Room {
   }
 
   private checkVotes() {
-    if (this.phase === "vote" && this.round!.active.every((id) => this.round!.votes.has(id))) this.countVotes();
+    const r = this.round;
+    if (this.phase !== "vote" || !r!.votes.size) return;
+    const waiting = this.players.some((p) => r!.active.includes(p.id) && !p.out && !r!.votes.has(p.id));
+    if (!waiting) this.countVotes();
   }
 
   private countVotes() {
@@ -160,10 +249,17 @@ export class Room {
   private finish(outcome: Outcome) {
     const r = this.round!;
     r.outcome = outcome;
-    const award = (id: string, n: number) => { const p = this.players.find((p) => p.id === id); if (p) p.score += n; };
-    if (outcome === "escaped") award(r.impostor, RULES.points.impostorEscapes);
+    const award = (id: string, n: number) => {
+      const p = this.players.find((p) => p.id === id);
+      if (p) p.score += n;
+      r.gained.set(id, (r.gained.get(id) ?? 0) + n);
+    };
+    if (outcome === "escaped" || outcome === "caught" || outcome === "guessed")
+      for (const [voter, target] of r.votes) {
+        if (target === r.impostor) award(voter, RULES.points.correctVote);
+        else if (voter !== r.impostor) award(r.impostor, RULES.points.fooledVoter);
+      }
     if (outcome === "guessed") award(r.impostor, RULES.points.impostorGuesses);
-    if (outcome === "caught") for (const [voter, t] of r.votes) if (t === r.impostor) award(voter, RULES.points.correctVote);
     this.phase = "results";
   }
 
@@ -177,10 +273,11 @@ export class Room {
     const unaware = impostor && r!.decoy !== null && (this.phase === "talk" || this.phase === "vote");
     const isImpostor = impostor && !unaware;
     return {
-      code: this.code, phase: this.phase, roundNo: this.roundNo, you: id, host: this.host, settings: this.settings,
+      code: this.code, phase: this.phase, roundNo: this.roundNo, you: id, host: this.host, settings: this.settings, chat: this.settings.text ? this.chat : [],
       minPlayers: RULES.minPlayers, maxPlayers: RULES.maxPlayers,
       players: this.players.map((p) => ({
-        id: p.id, name: p.name, score: p.score, away: p.goneSince !== null,
+        id: p.id, name: p.name, color: p.color, score: p.score, away: p.goneSince !== null, out: p.out,
+        gained: over ? r!.gained.get(p.id) ?? 0 : 0,
         playing: !!r && r.active.includes(p.id), voted: this.phase === "vote" && r!.votes.has(p.id),
       })),
       round: r && {
@@ -188,6 +285,7 @@ export class Room {
         word: unaware ? r.decoy : over || (playing && !isImpostor) ? r.word : null,
         category: over || (playing && (!isImpostor || r.decoy !== null || this.settings.showCategory)) ? r.category : null,
         starter: this.name(r.starter), clueRounds: RULES.clueRounds(r.active.length),
+        clues: r.clues, turn: this.phase === "talk" ? r.turns[0] ?? null : null, guess: r.guess,
         myVote: r.votes.get(id) ?? null,
         caught: this.phase === "guess" ? r.impostorName : null,
         result: over ? {

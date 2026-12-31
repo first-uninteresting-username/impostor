@@ -1,10 +1,11 @@
 import { ALL_CATEGORIES, CATEGORIES } from "../src/categories";
 import { renderSVG } from "uqr";
+import { COLORS } from "../src/colors";
 import type { View } from "../src/game";
 import type { ServerMessage } from "../src/server";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
-const main = $("main"), toast = $("toast");
+const main = $("main"), toast = $("toast"), composer = $<HTMLFormElement>("composer"), text = $<HTMLInputElement>("text");
 
 const dark = matchMedia("(prefers-color-scheme: dark)");
 const theme = () => { document.body.className = dark.matches ? "dark" : "light"; };
@@ -24,10 +25,15 @@ const button = (label: string, name: string, className: string, onclick: () => v
 let ws: WebSocket | undefined;
 let room: View | null = null;
 let ready = false;
+let resume: { code: string; roundNo: number } | null = null;
+let lastMessage = 0;
 let pending: object | null = null;
 let peeking = false;
 let stale = false; // an update arrived while the card was held
 let screen = "";
+let feed = 0; // clues and messages on screen
+let draft = "";
+let writing: "clue" | "guess" | "chat" | null = null;
 let toastTimer: Timer;
 
 function say(message: string) {
@@ -43,15 +49,21 @@ function send(m: object) {
   return false;
 }
 
+const linkCode = () => location.pathname.match(/^\/r\/([A-Za-z]+)$/)?.[1]?.toUpperCase();
+
 function connect() {
+  if (ws && ws.readyState <= WebSocket.OPEN) return;
   const sock = (ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`));
-  sock.onopen = () => sock.send(JSON.stringify({ t: "hello", token: sessionStorage.getItem("token") }));
+  sock.onopen = () => sock.send(JSON.stringify({ t: "hello", token: localStorage.getItem("token"), code: linkCode() }));
   sock.onmessage = (e) => {
+    if (sock !== ws) return;
+    lastMessage = performance.now();
     const m = JSON.parse(e.data) as ServerMessage;
-    if (m.t === "welcome") { sessionStorage.setItem("token", m.token); ready = true; toast.classList.remove("active"); }
+    if (m.t === "welcome") { localStorage.setItem("token", m.token); ready = true; toast.classList.remove("active"); }
     if (m.t === "error") say(m.message);
     if (m.t === "state") {
       room = m.room;
+      resume = m.resume ?? null;
       if (!room && pending) send(pending);
       pending = null;
       keepAwake();
@@ -74,7 +86,26 @@ async function keepAwake() {
   if (document.hidden || !navigator.wakeLock || (lock && !lock.released)) return;
   try { lock = await navigator.wakeLock.request("screen"); } catch { /* battery saver */ }
 }
-document.addEventListener("visibilitychange", keepAwake);
+
+// A phone that was asleep often holds a dead connection that still looks open.
+function checkConnection() {
+  if (document.hidden) return;
+  keepAwake();
+  if (ws?.readyState !== WebSocket.OPEN) return connect();
+  const asked = performance.now();
+  ws.send(JSON.stringify({ t: "ping" }));
+  setTimeout(() => {
+    if (lastMessage >= asked || document.hidden) return;
+    const dead = ws;
+    ws = undefined;
+    ready = false;
+    dead?.close();
+    connect();
+  }, 2500);
+}
+document.addEventListener("visibilitychange", checkConnection);
+addEventListener("pageshow", (e) => { if (e.persisted) checkConnection(); });
+addEventListener("online", checkConnection);
 
 for (const b of document.querySelectorAll<HTMLElement>("[data-close]")) b.onclick = () => b.closest("dialog")!.close();
 $("leave-ok").onclick = () => { $<HTMLDialogElement>("leave").close(); send({ t: "leave" }); };
@@ -83,6 +114,7 @@ function enter(m: object) {
   const name = $<HTMLInputElement>("name");
   if (!name.value.trim()) { name.focus(); return say("Najpierw wpisz swój nick"); }
   localStorage.setItem("name", name.value.trim());
+  m = { ...m, color: myColor() };
   // Tapped before the connection was up: go in as soon as it is.
   if (ready) send({ ...m, name: name.value }); else pending = { ...m, name: name.value };
 }
@@ -92,22 +124,63 @@ function field(id: string, label: string, props: Partial<HTMLInputElement>) {
   return h("div", { className: "field label border round" }, h("input", { id, placeholder: " ", ...props }), l);
 }
 
+const letter = (name: string) => [...name][0]!.toUpperCase();
+const paint = (el: HTMLElement, color: number) => { const c = COLORS[color]; if (c) { el.style.background = c.bg; el.style.color = c.fg; } };
+
 function avatar(v: View, id: string, name: string) {
-  const seat = (room ?? v).players.findIndex((p) => p.id === id);
-  const a = h("span", { className: `avatar c${Math.max(0, seat) % 4}` }, [...name][0]!.toUpperCase());
+  const a = h("span", { className: "avatar" }, letter(name));
+  paint(a, v.players.find((p) => p.id === id)?.color ?? -1);
   a.ariaHidden = "true";
   return a;
 }
 
+/** The saved color, or undefined to get a free one from the server. */
+function myColor() {
+  const saved = localStorage.getItem("color");
+  return saved === null ? undefined : Number(saved);
+}
+
+function swatches(current: number | undefined, pick: (color: number) => void) {
+  const box = h("div", { className: "swatches" });
+  box.append(...COLORS.map((c, i) => {
+    const b = h("button", { type: "button", className: "avatar", title: c.name, onclick: () => {
+      for (const x of box.children) { x.ariaPressed = String(x === b); x.replaceChildren(...(x === b ? [icon("check")] : [])); }
+      pick(i);
+    } }, i === current && icon("check"));
+    b.ariaLabel = c.name;
+    b.ariaPressed = String(i === current);
+    paint(b, i);
+    return b;
+  }));
+  return box;
+}
+
+function myAvatar(v: View, name: string) {
+  const color = v.players.find((p) => p.id === v.you)!.color;
+  const b = h("button", { className: "avatar", onclick: () => {
+    $("color-list").replaceChildren(swatches(color, (c) => {
+      localStorage.setItem("color", String(c));
+      send({ t: "color", color: c });
+      $<HTMLDialogElement>("color").close();
+    }));
+    $<HTMLDialogElement>("color").showModal();
+  } }, letter(name));
+  b.ariaLabel = "Zmień swój kolor";
+  paint(b, color);
+  return b;
+}
+
 function home() {
-  const invited = location.pathname.match(/^\/r\/([A-Za-z]+)$/)?.[1];
+  const invited = linkCode();
   return [
     h("h2", {}, "Impostor"),
     h("p", { className: "muted" }, "Wszyscy mają to samo hasło oprócz impostora. Mówcie na głos po jednym słowie i odkryjcie, kto blefuje."),
     field("name", "Twój nick", { maxLength: 14, value: localStorage.getItem("name") ?? "", autocomplete: "nickname" }),
+    h("div", { className: "section" }, h("h6", {}, "Twój kolor"), swatches(myColor(), (color) => localStorage.setItem("color", String(color)))),
+    resume && button(resume.roundNo ? `Wróć do gry (runda ${resume.roundNo})` : "Wróć do gry", "login", "large wide", () => send({ t: "resume" })),
     invited && button("Dołącz do gry", "login", "large wide", () => enter({ t: "join", code: invited })),
-    button("Nowy pokój", "add", invited ? "large wide secondary" : "large wide", () => enter({ t: "create" })),
-    !invited && h("p", { className: "muted" }, "Jedna osoba tworzy pokój i wysyła reszcie link."),
+    button("Nowy pokój", "add", invited || resume ? "large wide secondary" : "large wide", () => enter({ t: "create" })),
+    !invited && !resume && h("p", { className: "muted" }, "Jedna osoba tworzy pokój i wysyła reszcie link."),
   ];
 }
 
@@ -115,8 +188,8 @@ const people = (v: View, note: (p: View["players"][number]) => string, list = v.
   h("ul", { className: "rows" }, ...list.map((p) => {
     const kick = v.host === v.you && p.id !== v.you && h("button", { className: "circle transparent small", onclick: () => askKick(p.id, p.name) }, icon("close"));
     if (kick) kick.ariaLabel = `Usuń: ${p.name}`;
-    return h("li", { className: p.away ? "away" : "" }, avatar(v, p.id, p.name),
-      h("span", { className: "grow" }, p.name + (p.id === v.you ? " (ty)" : ""), p.away && h("small", {}, "telefon uśpiony")), note(p), kick);
+    return h("li", { className: p.away ? "away" : "" }, p.id === v.you ? myAvatar(v, p.name) : avatar(v, p.id, p.name),
+      h("span", { className: "grow" }, p.name + (p.id === v.you ? " (ty)" : ""), p.away && h("small", {}, p.out ? "poza grą, może wrócić" : "telefon uśpiony")), note(p), kick);
   }));
 
 function askKick(id: string, name: string) {
@@ -129,7 +202,7 @@ function askKick(id: string, name: string) {
 function card(v: View) {
   const r = v.round!;
   if (!r.playing) return h("div", { className: "card" }, "Runda już trwa", h("b", {}, "Grasz od następnej"));
-  const el = h("button", { className: "card" });
+  const el = h("button", { className: v.settings.text ? "card compact" : "card" });
   const draw = () => el.replaceChildren(...(peeking
     ? [r.category ? `${CATEGORIES[r.category]} ${r.category}` : "Bez kategorii", h("b", {}, r.isImpostor ? "Jesteś impostorem" : r.word!)]
     : [icon("visibility"), "Przytrzymaj, aby zobaczyć kartę"]));
@@ -181,11 +254,11 @@ const MODES = {
 } as const;
 
 function controls(v: View, label: string): Child[] {
-  if (v.host !== v.you) return [h("p", { className: "muted" }, `Tryb: ${MODES[v.settings.mode][0]}. Rundę zaczyna ${v.players.find((p) => p.id === v.host)?.name}.`)];
-  const toggle = (key: "showCategory" | "lastGuess", title: string, sub: string) =>
+  if (v.host !== v.you) return [h("p", { className: "muted" }, `Tryb: ${MODES[v.settings.mode][0]}${v.settings.text ? ", tekstowy" : ""}. Rundę zaczyna ${v.players.find((p) => p.id === v.host)?.name}.`)];
+  const toggle = (key: "text" | "showCategory" | "lastGuess", title: string, sub: string) =>
     h("label", { className: "option" }, h("span", {}, title, h("small", {}, sub)),
       h("span", { className: "switch" }, h("input", { type: "checkbox", checked: v.settings[key], onchange: (e) => send({ t: "settings", [key]: (e.target as HTMLInputElement).checked }) }), h("span")));
-  const short = v.minPlayers - v.players.length;
+  const short = v.minPlayers - v.players.filter((p) => !p.out).length;
   return [
     h("div", { className: "section" }, h("h6", {}, "Tryb gry"),
       h("div", { className: "rows" }, ...(["classic", "unaware"] as const).map((mode) => {
@@ -198,6 +271,7 @@ function controls(v: View, label: string): Child[] {
     h("div", { className: "section" },
       h("div", { className: "rows" }, h("button", { onclick: () => pickCategories(v) }, icon("category"),
         h("span", { className: "grow" }, "Kategorie", h("small", {}, v.settings.categories.length === ALL_CATEGORIES.length ? "Wszystkie" : v.settings.categories.join(", "))))),
+      toggle("text", "Tryb tekstowy", "Podpowiedzi i rozmowa na piśmie, gdy ktoś gra zdalnie lub słabo słyszy"),
       v.settings.mode === "classic" && toggle("showCategory", "Kategoria dla impostora", "Impostor widzi kategorię hasła"),
       toggle("lastGuess", "Ostatnia szansa", "Złapany impostor może odgadnąć hasło")),
     button(short > 0 ? `Brakuje graczy: ${short}` : label, "play_arrow", "large wide", () => send({ t: "start" }), short > 0),
@@ -219,6 +293,19 @@ function openInvite(code: string) {
   $<HTMLDialogElement>("invite").showModal();
 }
 
+function clues(v: View) {
+  const r = v.round!;
+  if (!r.clues.length && !r.turn) return null;
+  const turn = v.players.find((p) => p.id === r.turn);
+  return h("div", { className: "section" }, h("h6", {}, "Podpowiedzi"), h("ul", { className: "rows" },
+    ...r.clues.map((c) => h("li", {}, avatar(v, c.id, c.name), h("span", { className: "grow" }, c.name), h("span", { className: "word" }, c.text ?? "—"))),
+    turn && h("li", { className: "now" }, avatar(v, turn.id, turn.name), h("span", { className: "grow" }, turn.id === v.you ? "Twoja kolej" : `Teraz ${turn.name}`),
+      v.host === v.you && turn.id !== v.you && h("button", { className: "transparent small", onclick: () => send({ t: "skipClue" }) }, "Pomiń"))));
+}
+
+const chat = (v: View) => v.chat.length > 0 && h("div", { className: "section" }, h("h6", {}, "Czat"), h("ul", { className: "chat" }, ...v.chat.map((c) =>
+  h("li", { className: c.id === v.you ? "mine" : "" }, c.id !== v.you && h("small", {}, c.name), c.text))));
+
 async function share(code: string) {
   const url = inviteUrl(code);
   try {
@@ -230,8 +317,8 @@ async function share(code: string) {
 function results(v: View): Child[] {
   const r = v.round!, res = r.result!, who = res.impostorName;
   const [title, sub] = {
-    escaped: ["Impostor wygrywa!", `${who} zostaje na wolności.`],
-    guessed: ["Impostor wygrywa!", `${who} wpada, ale odgaduje hasło.`],
+    escaped: ["Impostor ucieka!", `${who} zostaje na wolności.`],
+    guessed: ["Impostor złapany!", `${who} wpada, ale odgaduje hasło.`],
     caught: ["Impostor złapany!", `To ${who}.`],
     "impostor-left": ["Impostor uciekł", `${who} wychodzi z gry.`],
     "too-few": ["Koniec rundy", "Zostało za mało graczy."],
@@ -239,10 +326,10 @@ function results(v: View): Child[] {
   return [
     h("div", {}, h("h4", {}, title), h("p", { className: "muted" }, sub)),
     h("div", { className: "card" }, `${CATEGORIES[r.category!]} ${r.category}`, h("b", {}, r.word!), res.decoy && `Słowo impostora: ${res.decoy}`),
-    h("div", { className: "section" }, h("h6", {}, "Wyniki"), people(v, (p) => `${p.score} pkt`, [...v.players].sort((a, b) => b.score - a.score))),
+    h("div", { className: "section" }, h("h6", {}, "Wyniki"), h("p", { className: "muted" }, "Trafny głos: 3 pkt. Impostor: 1 pkt za każdy błędny głos i 3 pkt za odgadnięcie hasła."), people(v, (p) => `${p.score} pkt${p.gained ? ` (+${p.gained})` : ""}`, [...v.players].sort((a, b) => b.score - a.score))),
     res.votes.length > 0 && h("div", { className: "section" }, h("h6", {}, "Głosy"),
       h("p", { className: "muted" }, ...res.votes.flatMap((x) => [`${x.from} → ${x.to}`, h("br")]))),
-    ...controls(v, "Następna runda"),
+    ...controls(v, "Następna runda"), clues(v), chat(v),
   ];
 }
 
@@ -257,14 +344,16 @@ function body(v: View): Child[] {
         qr(v.code),
         button("Wyślij link", "share", "large wide secondary", () => share(v.code)),
         h("div", { className: "section" }, h("h6", {}, `Gracze ${v.players.length}/${v.maxPlayers}`), people(v, (p) => (p.id === v.host ? "gospodarz" : ""))),
-        ...controls(v, "Zaczynamy"),
+        ...controls(v, "Zaczynamy"), chat(v),
       ];
     case "talk":
       return [
         card(v),
         h("div", {}, h("h5", {}, `Zaczyna ${r!.starter}`),
-          h("p", { className: "muted" }, `Po kolei mówcie na głos po jednym słowie związanym z hasłem. ${r!.clueRounds === 1 ? "Wystarczy jedna kolejka." : `Zróbcie ${r!.clueRounds} kolejki.`} Potem ustalcie, ${v.settings.mode === "unaware" ? "kto ma inne słowo. To możesz być ty!" : "kto blefuje."}`)),
+          h("p", { className: "muted" }, `Po kolei ${v.settings.text ? "piszcie po jednym słowie związanym" : "mówcie na głos po jednym słowie związanym"} z hasłem. ${r!.clueRounds === 1 ? "Wystarczy jedna kolejka." : `Zróbcie ${r!.clueRounds} kolejki.`} Potem ustalcie, ${v.settings.mode === "unaware" ? "kto ma inne słowo. To możesz być ty!" : "kto blefuje."}`)),
+        clues(v),
         host ? button("Głosujemy", "how_to_vote", "large wide", () => send({ t: "openVote" })) : h("p", { className: "muted" }, `Głosowanie włącza ${hostName}.`),
+        chat(v),
       ];
     case "vote": {
       const count = `${v.players.filter((p) => p.voted).length}/${v.players.filter((p) => p.playing).length}`;
@@ -277,17 +366,21 @@ function body(v: View): Child[] {
           return b;
         })),
         host && button("Zakończ głosowanie", "check", "transparent wide", () => send({ t: "closeVote" })),
+        clues(v), chat(v),
       ];
     }
     case "guess":
       return r!.isImpostor
-        ? [h("h4", {}, "Wpadka!"), h("p", { className: "muted" }, `${v.settings.mode === "unaware" ? "To ty masz inne słowo niż reszta. " : ""}Powiedz na głos, jakie jest hasło. Jeśli trafisz, i tak wygrywasz.`)]
+        ? [h("h4", {}, "Wpadka!"), h("p", { className: "muted" }, `${v.settings.mode === "unaware" ? "To ty masz inne słowo niż reszta. " : ""}${v.settings.text ? "Napisz" : "Powiedz na głos"}, jakie jest hasło. Trafienie to 3 punkty.`),
+          r!.guess && h("div", { className: "card compact" }, "Twoja odpowiedź", h("b", {}, r!.guess)), clues(v), chat(v)]
         : [
-          h("div", {}, h("h4", {}, "Impostor złapany!"), h("p", { className: "muted" }, `To ${r!.caught}. Ma jedną szansę, żeby na głos odgadnąć hasło.`)),
+          h("div", {}, h("h4", {}, "Impostor złapany!"), h("p", { className: "muted" }, `To ${r!.caught}. Ma jedną szansę, żeby odgadnąć hasło.`)),
+          v.settings.text && h("div", { className: "card compact" }, "Odpowiedź impostora", h("b", {}, r!.guess ?? "Czekamy…")),
           card(v),
           r!.playing && h("div", { className: "pair even" },
             button("Pudło", "close", "large secondary", () => send({ t: "judge", correct: false })),
             button("Odgadnięte", "check", "large", () => send({ t: "judge", correct: true }))),
+          clues(v), chat(v),
         ];
     case "results": return results(v);
   }
@@ -295,7 +388,7 @@ function body(v: View): Child[] {
 
 function render() {
   const v = room;
-  const next = v ? `${v.code}:${v.phase}` : "home";
+  const next = v ? `${v.code}:${v.phase}` : `home:${resume?.code}`;
   const changed = next !== screen;
   if (!v && !changed) return; // keep whatever is typed on the home screen
   const first = !screen;
@@ -304,10 +397,14 @@ function render() {
   if (!v && !first) history.replaceState(null, "", "/");
   if (changed) for (const d of document.querySelectorAll("dialog")) d.close();
 
-  const scroll = main.scrollTop;
+  const scroll = main.scrollTop, atEnd = main.scrollHeight - scroll - main.clientHeight < 80;
   main.className = v ? "" : "home";
   main.replaceChildren(...(v ? body(v) : home()).filter((k): k is Node => !!k));
-  main.scrollTop = changed ? 0 : scroll;
+  // Follow new clues and messages, but only for someone already reading the end.
+  const count = v ? v.chat.length + (v.round?.clues.length ?? 0) : 0;
+  main.scrollTop = changed ? 0 : atEnd && count > feed ? main.scrollHeight : scroll;
+  feed = count;
+  updateComposer(v);
   if (!v) { $("top").replaceChildren(); return; }
 
   const back = h("button", { className: "circle transparent", onclick: () => {
@@ -319,6 +416,29 @@ function render() {
   invite.ariaLabel = "Zaproś do pokoju";
   $("top").replaceChildren(back, h("h6", {}, v.roundNo ? `Runda ${v.roundNo}` : "Nowa gra"), invite);
 }
+
+/** Never rebuilt, so the phone keyboard stays open between updates. */
+function updateComposer(v: View | null) {
+  const r = v?.round;
+  const next = !v?.settings.text ? null : r?.turn === v.you ? "clue" : v.phase === "guess" && r!.isImpostor && !r!.guess ? "guess" : "chat";
+  if (next === writing) return;
+  if (writing === "chat") draft = next ? text.value : "";
+  writing = next;
+  composer.hidden = !next;
+  composer.className = next === "clue" || next === "guess" ? "turn" : "";
+  text.value = next === "chat" ? draft : ""; // a message interrupted by your turn comes back after it
+  text.placeholder = { clue: "Twoja kolej: jedno słowo", guess: "Hasło to…", chat: "Wiadomość" }[next ?? "chat"];
+  text.ariaLabel = text.placeholder;
+  text.maxLength = next === "chat" ? 200 : next === "guess" ? 40 : 24;
+  if (next === "clue" || next === "guess") navigator.vibrate?.(80);
+}
+
+composer.onsubmit = (e) => {
+  e.preventDefault();
+  const value = text.value.trim();
+  if (!value || !send({ t: writing, text: value })) return;
+  if (writing === "chat") text.value = ""; // a clue stays, in case the server refuses it
+};
 
 render();
 connect();

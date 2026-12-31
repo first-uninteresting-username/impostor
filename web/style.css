@@ -38,9 +38,13 @@ button { touch-action: manipulation; box-sizing: border-box; }
 .rows .away { opacity: .5; }
 .rows > button[aria-pressed=true] { background: var(--secondary-container); color: var(--on-secondary-container); font-weight: 500; }
 .avatar { flex: none; width: 2.25rem; height: 2.25rem; border-radius: 50%; display: grid; place-items: center; font-weight: 500; background: var(--primary-container); color: var(--on-primary-container); }
-.avatar.c1 { background: var(--tertiary-container); color: var(--on-tertiary-container); }
-.avatar.c2 { background: var(--secondary-container); color: var(--on-secondary-container); }
-.avatar.c3 { background: var(--inverse-surface); color: var(--inverse-on-surface); }
+
+button.avatar { padding: 0; margin: 0; min-width: 0; font-size: 1rem; }
+.rows button.avatar { outline: 2px solid var(--outline); outline-offset: 2px; }
+.swatches { display: grid; grid-template-columns: repeat(5, 3rem); justify-content: space-between; gap: .75rem; }
+.swatches .avatar { width: 3rem; height: 3rem; }
+.swatches .avatar[aria-pressed=true] { outline: 3px solid var(--primary); outline-offset: 2px; }
+#color-list { margin: 1rem 0; }
 
 /* Both roles get the same colors: neighbours must not be able to tell them apart. */
 .card { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .5rem; width: 100%; height: auto; min-height: 12rem; padding: 1.5rem; border-radius: 1.75rem; text-align: center; background: var(--primary-container); color: var(--on-primary-container); font-weight: 400; }
@@ -61,3 +65,16 @@ button.card { touch-action: none; user-select: none; -webkit-user-select: none; 
 #categories-list > button { flex: none; }
 dialog:modal { inset: 0; margin: auto; translate: none; transform: none; width: min(26rem, 100vw - 2rem); max-width: none; height: fit-content; }
 dialog#categories:modal { width: min(30rem, 100vw); margin: auto auto 0; border-radius: 1.75rem 1.75rem 0 0; }
+
+.card.compact { min-height: 7rem; padding: 1rem; }
+.rows .word { flex: 1.4; min-width: 0; font-size: 1.25rem; font-weight: 500; overflow-wrap: anywhere; }
+.rows .now { background: var(--secondary-container); color: var(--on-secondary-container); }
+.chat { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .5rem; }
+.chat li { align-self: flex-start; max-width: 85%; padding: .5rem .875rem; border-radius: 1.25rem; background: var(--surface-container-high); overflow-wrap: anywhere; }
+.chat .mine { align-self: flex-end; background: var(--primary-container); color: var(--on-primary-container); }
+.chat small { display: block; font-size: .8125rem; color: var(--on-surface-variant); }
+#composer { flex: none; display: flex; align-items: center; gap: .5rem; padding: .5rem 1rem .75rem; background: var(--surface-container); }
+#composer.turn { background: var(--secondary-container); }
+#composer .field { flex: 1; margin: 0; }
+#composer input { font-size: 1rem; }
+#composer button { margin: 0; flex: none; }

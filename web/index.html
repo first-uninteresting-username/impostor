@@ -15,6 +15,10 @@
 <body>
   <div id="top"></div>
   <main id="main"></main>
+  <form id="composer" hidden autocomplete="off">
+    <div class="field round fill small no-margin"><input id="text" enterkeyhint="send" autocorrect="off" spellcheck="false"></div>
+    <button class="circle" aria-label="Wyślij"><i>send</i></button>
+  </form>
 
   <dialog id="categories" class="bottom">
     <div class="pair"><h5>Kategorie</h5><button class="transparent" id="categories-all"></button></div>
@@ -26,13 +30,18 @@
     <div id="invite-qr"></div>
     <nav class="right-align"><button class="transparent" data-close>Zamknij</button><button id="invite-send">Wyślij link</button></nav>
   </dialog>
+  <dialog id="color">
+    <h5>Twój kolor</h5>
+    <div id="color-list"></div>
+    <nav class="right-align"><button class="transparent" data-close>Zamknij</button></nav>
+  </dialog>
   <dialog id="kick">
     <h5 id="kick-title"></h5>
     <nav class="right-align"><button class="transparent" data-close>Anuluj</button><button id="kick-ok">Usuń</button></nav>
   </dialog>
   <dialog id="leave">
     <h5>Wyjść z gry?</h5>
-    <p>Twoje punkty przepadną.</p>
+    <p>Gra potoczy się dalej, a ty możesz wrócić przez 2 godziny. Punkty zostają.</p>
     <nav class="right-align"><button class="transparent" data-close>Zostań</button><button id="leave-ok">Wyjdź</button></nav>
   </dialog>
   <div id="toast" class="snackbar top" role="alert"></div>

@@ -9,14 +9,14 @@ beforeAll(async () => {
 afterAll(() => proc.kill());
 
 class Client {
-  room: any = null; token = ""; errors: string[] = []; ws: WebSocket;
-  constructor(token = "") {
+  room: any = null; resume: any = null; token = ""; errors: string[] = []; ws: WebSocket;
+  constructor(token = "", code = "") {
     this.ws = new WebSocket(`ws://localhost:${PORT}/ws`);
-    this.ws.onopen = () => this.send({ t: "hello", token });
+    this.ws.onopen = () => this.send({ t: "hello", token, code });
     this.ws.onmessage = (e) => {
       const m = JSON.parse(String(e.data));
       if (m.t === "welcome") this.token = m.token;
-      if (m.t === "state") this.room = m.room;
+      if (m.t === "state") { this.room = m.room; this.resume = m.resume; }
       if (m.t === "error") this.errors.push(m.message);
     };
   }
@@ -61,4 +61,41 @@ test("invite code, join, play, reconnect to the same seat, kick", async () => {
   await until(() => again.room);
   expect(again.room.you).toBe(before.you);
   expect(again.room.round).toEqual(before.round);
+});
+
+test("leaving and coming back: button, reopened browser, invite link, other room", async () => {
+  const [a, b, c] = await clients(3);
+  a!.send({ t: "create", name: "A", color: 4 });
+  await until(() => a!.room);
+  const code = a!.room.code;
+  for (const x of [b!, c!]) { x.send({ t: "join", code, name: "X" }); await until(() => x.room); }
+  a!.send({ t: "start" });
+  await until(() => b!.room.phase === "talk");
+  const card = b!.room.round;
+
+  b!.send({ t: "leave" });
+  await until(() => b!.room === null && b!.resume?.code === code);
+  await until(() => a!.room.players[1].out);
+  expect(a!.room.phase).toBe("talk");
+  b!.send({ t: "resume" });
+  await until(() => b!.room);
+  expect(b!.room.round).toEqual(card);
+
+  b!.send({ t: "leave" });
+  await until(() => b!.room === null);
+  b!.ws.close();
+  const home = new Client(b!.token);
+  await until(() => home.resume?.code === code);
+  const link = new Client(b!.token, code);
+  await until(() => link.room?.round);
+  expect(link.room.round).toEqual(card);
+
+  link.send({ t: "create", name: "X" });
+  await until(() => link.room?.code !== code);
+  expect(a!.room.phase).toBe("talk");
+  link.send({ t: "join", code, name: "Someone" });
+  await until(() => link.room?.code === code);
+  expect(link.room.players.length).toBe(3);
+  expect(link.room.round).toEqual(card);
+  expect(a!.room.players[0].color).toBe(4);
 });

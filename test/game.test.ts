@@ -32,32 +32,65 @@ test("nobody can learn a secret before the results", () => {
   }
 });
 
-test("caught impostor: voters score unless the guess is right", () => {
+test("scoring: every vote counts on its own", () => {
   for (const right of [true, false]) {
-    const { room, crew, imp } = started();
+    const { room, r, crew, imp } = started(5);
     expect(() => room.openVote("p1")).toThrow("gospodarz");
     room.openVote("p0");
     room.vote(imp, crew[0]!);
-    for (const c of crew) room.vote(c, imp);
+    room.vote(crew[0]!, crew[1]!);
+    for (const c of crew.slice(1)) room.vote(c, imp);
     expect(room.phase).toBe("guess");
     expect(() => room.judge(imp, true)).toThrow("zna hasło");
     room.judge(crew[1]!, right);
-    expect(score(room, imp)).toBe(right ? 2 : 0);
-    expect(score(room, crew[0]!)).toBe(right ? 0 : 1);
+    expect(crew.map((c) => score(room, c))).toEqual([0, 3, 3, 3]);
+    expect(score(room, imp)).toBe(right ? 4 : 1); // one fooled voter, and the guess
+    expect(r.gained.get(imp)).toBe(right ? 4 : 1);
   }
 });
 
-test("a tie is an escape, and the host can close the vote early", () => {
+test("a tie is an escape, but a correct vote still scores; the host can close the vote early", () => {
   const { room, r, crew, imp } = started();
   room.openVote("p0");
-  room.vote(crew[0]!, imp); room.vote(imp, crew[0]!);
+  room.vote(crew[0]!, imp); room.vote(crew[1]!, crew[0]!);
   expect(room.phase).toBe("vote");
   room.closeVote("p0");
   expect(r.outcome).toBe("escaped");
-  expect(score(room, imp)).toBe(2);
+  expect(score(room, crew[0]!)).toBe(3);
+  expect(score(room, imp)).toBe(1);
 });
 
-test("leaving mid-round", () => {
+test("exiting doesn't break the round, even for the impostor, and the seat waits", () => {
+  const { room, r, crew, imp } = started();
+  room.exit(imp, 0); room.exit(crew[0]!, 0);
+  expect(room.phase).toBe("talk");
+  const host = room.host!;
+  expect([imp, crew[0]]).not.toContain(host);
+  room.openVote(host);
+  room.vote(crew[1]!, imp);
+  expect(room.phase).toBe("vote");
+  room.vote(crew[2]!, imp); // nobody waits for the two who left
+  expect(room.phase).toBe("guess");
+  room.setConnected(imp, true, 0);
+  expect(room.view(imp).round!.isImpostor).toBe(true);
+  room.judge(crew[1]!, false);
+  expect(() => { room.exit(imp, 0); room.start(room.host!); }).toThrow("Minimalna");
+  room.setConnected(crew[0]!, true, 0);
+  room.start(room.host!);
+  expect(room.round!.active).not.toContain(imp);
+  expect(score(room, crew[1]!)).toBe(3);
+  expect(r.outcome).toBe("caught");
+});
+
+test("colors: the chosen one, or a free one", () => {
+  const room = new Room("TEST");
+  room.join("a", "A"); room.join("b", "B", 5); room.join("c", "C"); room.join("d", "D", 99);
+  expect(room.players.map((p) => p.color)).toEqual([0, 5, 1, 2]);
+  room.recolor("a", 7); room.recolor("b", -1);
+  expect(room.players.map((p) => p.color)).toEqual([7, 5, 1, 2]);
+});
+
+test("removing a player mid-round", () => {
   const a = started(); a.room.leave(a.imp);
   expect(a.r.outcome).toBe("impostor-left");
   const b = started(); b.room.leave(b.crew[0]!);
@@ -117,4 +150,53 @@ test("an unaware impostor sees exactly what the others see, until caught", () =>
     room.judge(crew[0]!, false);
     expect(room.view(imp).round!.result!.decoy).toBe(r.decoy);
   }
+});
+
+function textRoom(mode: "classic" | "unaware", n = 4) {
+  const room = new Room("TEST");
+  for (let i = 0; i < n; i++) room.join(`p${i}`, `P${i}`);
+  room.configure("p0", { text: true, mode });
+  room.start("p0");
+  return { room, r: room.round! };
+}
+
+test("text mode: clues in turn, skipping, and absent players", () => {
+  const { room, r } = textRoom("unaware");
+  expect(r.turns.length).toBe(8);
+  expect(r.turns[0]).toBe(r.starter);
+  const [a, b, c] = r.turns as [string, string, string];
+  expect(() => room.clue(b, "hej")).toThrow("kolej");
+  expect(() => room.clue(a, "dwa słowa")).toThrow("jedno słowo");
+  room.clue(a, "żółw");
+  expect(() => room.clue(b, "ZOLW")).toThrow("już padło");
+  room.exit(b, 0);
+  expect(r.turns[0]).toBe(c);
+  room.skipClue(room.host!);
+  expect(r.clues.map((x) => x.text)).toEqual(["żółw", null, null]);
+  expect(room.view(a).round!.turn).toBe(r.turns[0]!);
+});
+
+test("text mode: a refused clue never tells the impostor anything", () => {
+  for (const mode of ["classic", "unaware"] as const) for (let i = 0; i < 60; i++) {
+    const { room, r } = textRoom(mode, 7);
+    if (/[^\p{L}]/u.test(r.word + (r.decoy ?? ""))) continue;
+    while (r.turns[0] !== r.impostor) { expect(() => room.clue(r.turns[0]!, r.word)).toThrow("z karty"); room.skipClue("p0"); }
+    if (r.decoy) expect(() => room.clue(r.impostor, r.decoy!)).toThrow("z karty");
+    if (!r.decoy || !r.word.includes(r.decoy)) room.clue(r.impostor, r.word);
+  }
+});
+
+test("text mode: one written guess, and chat only when it is on", () => {
+  const { room, r } = textRoom("classic");
+  room.say("p1", " hej ");
+  expect(room.view("p2").chat).toEqual([{ id: "p1", name: "P1", text: "hej" }]);
+  room.openVote("p0");
+  for (const id of r.active) room.vote(id, id === r.impostor ? r.active.find((x) => x !== id)! : r.impostor);
+  const other = r.active.find((x) => x !== r.impostor)!;
+  expect(() => room.writeGuess(other, "x")).toThrow("tylko impostor");
+  room.writeGuess(r.impostor, "kot");
+  expect(() => room.writeGuess(r.impostor, "pies")).toThrow("jedną");
+  expect(room.view(other).round!.guess).toBe("kot");
+  const plain = new Room("X"); plain.join("a", "A"); plain.say("a", "hej");
+  expect(plain.chat).toEqual([]);
 });
