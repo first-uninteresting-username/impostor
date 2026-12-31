@@ -14,12 +14,16 @@ export const RULES = {
 };
 
 export type Phase = "lobby" | "talk" | "vote" | "guess" | "results";
-export type Settings = { showCategory: boolean; lastGuess: boolean; categories: Category[] };
+/** classic: the impostor knows, and has no word. unaware: they get another word and are not told. */
+export type Mode = "classic" | "unaware";
+export type Settings = { mode: Mode; showCategory: boolean; lastGuess: boolean; categories: Category[] };
 export type Outcome = "escaped" | "guessed" | "caught" | "impostor-left" | "too-few";
 type Player = { id: string; name: string; score: number; goneSince: number | null };
 type Round = {
   category: Category;
   word: string;
+  /** The impostor's own word in the unaware mode. */
+  decoy: string | null;
   impostor: string;
   impostorName: string;
   starter: string;
@@ -36,7 +40,7 @@ export class Room {
   phase: Phase = "lobby";
   round: Round | null = null;
   roundNo = 0;
-  settings: Settings = { showCategory: true, lastGuess: true, categories: ALL_CATEGORIES };
+  settings: Settings = { mode: "classic", showCategory: true, lastGuess: true, categories: ALL_CATEGORIES };
   private used = new Set<string>();
 
   constructor(readonly code: string, private random: () => number = Math.random) {}
@@ -81,6 +85,7 @@ export class Room {
   configure(id: string, s: Partial<Settings>) {
     this.needHost(id);
     if (!this.between) throw new RuleError("Zasady można zmienić między rundami");
+    if (s.mode === "classic" || s.mode === "unaware") this.settings.mode = s.mode;
     if (typeof s.showCategory === "boolean") this.settings.showCategory = s.showCategory;
     if (typeof s.lastGuess === "boolean") this.settings.lastGuess = s.lastGuess;
     if (Array.isArray(s.categories)) {
@@ -100,8 +105,9 @@ export class Room {
     if (!pool.length) { this.used.clear(); pool = all; }
     const { category, word } = this.pick(pool);
     this.used.add(word);
+    const decoy = this.settings.mode === "unaware" ? this.pick(WORDS[category].filter((w) => w !== word)) : null;
     const impostor = this.pick(active);
-    this.round = { category, word, impostor, impostorName: this.name(impostor), starter: this.pick(active), active, votes: new Map(), outcome: null };
+    this.round = { category, word, decoy, impostor, impostorName: this.name(impostor), starter: this.pick(active), active, votes: new Map(), outcome: null };
     this.roundNo++;
     this.phase = "talk";
   }
@@ -166,7 +172,10 @@ export class Room {
     const r = this.phase === "lobby" ? null : this.round;
     const over = this.phase === "results";
     const playing = !!r && r.active.includes(id);
-    const isImpostor = playing && r!.impostor === id;
+    const impostor = playing && r!.impostor === id;
+    // Until they are caught, an unaware impostor must get exactly what everyone else gets.
+    const unaware = impostor && r!.decoy !== null && (this.phase === "talk" || this.phase === "vote");
+    const isImpostor = impostor && !unaware;
     return {
       code: this.code, phase: this.phase, roundNo: this.roundNo, you: id, host: this.host, settings: this.settings,
       minPlayers: RULES.minPlayers, maxPlayers: RULES.maxPlayers,
@@ -176,13 +185,13 @@ export class Room {
       })),
       round: r && {
         playing, isImpostor,
-        word: over || (playing && !isImpostor) ? r.word : null,
-        category: over || (playing && (!isImpostor || this.settings.showCategory)) ? r.category : null,
+        word: unaware ? r.decoy : over || (playing && !isImpostor) ? r.word : null,
+        category: over || (playing && (!isImpostor || r.decoy !== null || this.settings.showCategory)) ? r.category : null,
         starter: this.name(r.starter), clueRounds: RULES.clueRounds(r.active.length),
         myVote: r.votes.get(id) ?? null,
         caught: this.phase === "guess" ? r.impostorName : null,
         result: over ? {
-          outcome: r.outcome!, impostorName: r.impostorName,
+          outcome: r.outcome!, impostorName: r.impostorName, decoy: r.decoy,
           votes: [...r.votes].map(([from, to]) => ({ from: this.name(from), to: this.name(to) })),
         } : null,
       },

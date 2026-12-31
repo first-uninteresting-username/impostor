@@ -1,4 +1,5 @@
 import { ALL_CATEGORIES, CATEGORIES } from "../src/categories";
+import { renderSVG } from "uqr";
 import type { View } from "../src/game";
 import type { ServerMessage } from "../src/server";
 
@@ -102,7 +103,7 @@ function home() {
   const invited = location.pathname.match(/^\/r\/([A-Za-z]+)$/)?.[1];
   return [
     h("h2", {}, "Impostor"),
-    h("p", { className: "muted" }, "Wszyscy znają hasło oprócz impostora. Mówcie na głos po jednym słowie i odkryjcie, kto blefuje."),
+    h("p", { className: "muted" }, "Wszyscy mają to samo hasło oprócz impostora. Mówcie na głos po jednym słowie i odkryjcie, kto blefuje."),
     field("name", "Twój nick", { maxLength: 14, value: localStorage.getItem("name") ?? "", autocomplete: "nickname" }),
     invited && button("Dołącz do gry", "login", "large wide", () => enter({ t: "join", code: invited })),
     button("Nowy pokój", "add", invited ? "large wide secondary" : "large wide", () => enter({ t: "create" })),
@@ -174,24 +175,52 @@ function pickCategories(v: View) {
   $<HTMLDialogElement>("categories").showModal();
 }
 
+const MODES = {
+  classic: ["Klasyczny", "Impostor wie, kim jest, i nie zna hasła."],
+  unaware: ["Nieświadomy impostor", "Dostaje inne słowo z tej samej kategorii i nic o tym nie wie."],
+} as const;
+
 function controls(v: View, label: string): Child[] {
-  if (v.host !== v.you) return [h("p", { className: "muted" }, `Rundę zaczyna gospodarz: ${v.players.find((p) => p.id === v.host)?.name}.`)];
+  if (v.host !== v.you) return [h("p", { className: "muted" }, `Tryb: ${MODES[v.settings.mode][0]}. Rundę zaczyna ${v.players.find((p) => p.id === v.host)?.name}.`)];
   const toggle = (key: "showCategory" | "lastGuess", title: string, sub: string) =>
     h("label", { className: "option" }, h("span", {}, title, h("small", {}, sub)),
       h("span", { className: "switch" }, h("input", { type: "checkbox", checked: v.settings[key], onchange: (e) => send({ t: "settings", [key]: (e.target as HTMLInputElement).checked }) }), h("span")));
   const short = v.minPlayers - v.players.length;
   return [
+    h("div", { className: "section" }, h("h6", {}, "Tryb gry"),
+      h("div", { className: "rows" }, ...(["classic", "unaware"] as const).map((mode) => {
+        const on = v.settings.mode === mode;
+        const b = h("button", { onclick: () => send({ t: "settings", mode }) },
+          h("span", { className: "grow" }, MODES[mode][0], h("small", {}, MODES[mode][1])), icon(on ? "check_circle" : "radio_button_unchecked"));
+        b.ariaPressed = String(on);
+        return b;
+      }))),
     h("div", { className: "section" },
       h("div", { className: "rows" }, h("button", { onclick: () => pickCategories(v) }, icon("category"),
         h("span", { className: "grow" }, "Kategorie", h("small", {}, v.settings.categories.length === ALL_CATEGORIES.length ? "Wszystkie" : v.settings.categories.join(", "))))),
-      toggle("showCategory", "Kategoria dla impostora", "Impostor widzi kategorię hasła"),
+      v.settings.mode === "classic" && toggle("showCategory", "Kategoria dla impostora", "Impostor widzi kategorię hasła"),
       toggle("lastGuess", "Ostatnia szansa", "Złapany impostor może odgadnąć hasło")),
     button(short > 0 ? `Brakuje graczy: ${short}` : label, "play_arrow", "large wide", () => send({ t: "start" }), short > 0),
   ];
 }
 
+const inviteUrl = (code: string) => `${location.origin}/r/${code}`;
+
+function qr(code: string) {
+  const el = h("div", { className: "qr", innerHTML: renderSVG(inviteUrl(code), { border: 2 }) });
+  el.role = "img";
+  el.ariaLabel = "Kod QR z linkiem do pokoju";
+  return el;
+}
+
+function openInvite(code: string) {
+  $("invite-qr").replaceChildren(qr(code));
+  $("invite-send").onclick = () => share(code);
+  $<HTMLDialogElement>("invite").showModal();
+}
+
 async function share(code: string) {
-  const url = `${location.origin}/r/${code}`;
+  const url = inviteUrl(code);
   try {
     if (navigator.share) await navigator.share({ title: "Impostor", url });
     else { await navigator.clipboard.writeText(url); say("Skopiowano link"); }
@@ -209,7 +238,7 @@ function results(v: View): Child[] {
   }[res.outcome] as [string, string];
   return [
     h("div", {}, h("h4", {}, title), h("p", { className: "muted" }, sub)),
-    h("div", { className: "card" }, `${CATEGORIES[r.category!]} ${r.category}`, h("b", {}, r.word!)),
+    h("div", { className: "card" }, `${CATEGORIES[r.category!]} ${r.category}`, h("b", {}, r.word!), res.decoy && `Słowo impostora: ${res.decoy}`),
     h("div", { className: "section" }, h("h6", {}, "Wyniki"), people(v, (p) => `${p.score} pkt`, [...v.players].sort((a, b) => b.score - a.score))),
     res.votes.length > 0 && h("div", { className: "section" }, h("h6", {}, "Głosy"),
       h("p", { className: "muted" }, ...res.votes.flatMap((x) => [`${x.from} → ${x.to}`, h("br")]))),
@@ -224,8 +253,9 @@ function body(v: View): Child[] {
   switch (v.phase) {
     case "lobby":
       return [
-        button("Wyślij zaproszenie", "share", "large wide secondary", () => share(v.code)),
-        h("p", { className: "muted" }, "Do pokoju można wejść tylko z linku."),
+        h("p", { className: "muted" }, "Zeskanujcie kod aparatem albo wyślij link."),
+        qr(v.code),
+        button("Wyślij link", "share", "large wide secondary", () => share(v.code)),
         h("div", { className: "section" }, h("h6", {}, `Gracze ${v.players.length}/${v.maxPlayers}`), people(v, (p) => (p.id === v.host ? "gospodarz" : ""))),
         ...controls(v, "Zaczynamy"),
       ];
@@ -233,7 +263,7 @@ function body(v: View): Child[] {
       return [
         card(v),
         h("div", {}, h("h5", {}, `Zaczyna ${r!.starter}`),
-          h("p", { className: "muted" }, `Po kolei mówcie na głos po jednym słowie związanym z hasłem. ${r!.clueRounds === 1 ? "Wystarczy jedna kolejka." : `Zróbcie ${r!.clueRounds} kolejki.`} Potem ustalcie, kto blefuje.`)),
+          h("p", { className: "muted" }, `Po kolei mówcie na głos po jednym słowie związanym z hasłem. ${r!.clueRounds === 1 ? "Wystarczy jedna kolejka." : `Zróbcie ${r!.clueRounds} kolejki.`} Potem ustalcie, ${v.settings.mode === "unaware" ? "kto ma inne słowo. To możesz być ty!" : "kto blefuje."}`)),
         host ? button("Głosujemy", "how_to_vote", "large wide", () => send({ t: "openVote" })) : h("p", { className: "muted" }, `Głosowanie włącza ${hostName}.`),
       ];
     case "vote": {
@@ -251,7 +281,7 @@ function body(v: View): Child[] {
     }
     case "guess":
       return r!.isImpostor
-        ? [h("h4", {}, "Wpadka!"), h("p", { className: "muted" }, "Powiedz na głos, jakie jest hasło. Jeśli trafisz, i tak wygrywasz.")]
+        ? [h("h4", {}, "Wpadka!"), h("p", { className: "muted" }, `${v.settings.mode === "unaware" ? "To ty masz inne słowo niż reszta. " : ""}Powiedz na głos, jakie jest hasło. Jeśli trafisz, i tak wygrywasz.`)]
         : [
           h("div", {}, h("h4", {}, "Impostor złapany!"), h("p", { className: "muted" }, `To ${r!.caught}. Ma jedną szansę, żeby na głos odgadnąć hasło.`)),
           card(v),
@@ -285,8 +315,8 @@ function render() {
     else $<HTMLDialogElement>("leave").showModal();
   } }, icon("arrow_back"));
   back.ariaLabel = "Wyjdź";
-  const invite = h("button", { className: "circle transparent", onclick: () => share(v.code) }, icon("share"));
-  invite.ariaLabel = "Udostępnij link do pokoju";
+  const invite = h("button", { className: "circle transparent", onclick: () => openInvite(v.code) }, icon("qr_code_2"));
+  invite.ariaLabel = "Zaproś do pokoju";
   $("top").replaceChildren(back, h("h6", {}, v.roundNo ? `Runda ${v.roundNo}` : "Nowa gra"), invite);
 }
 

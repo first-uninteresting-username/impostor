@@ -87,7 +87,7 @@ function handle(ws: ServerWebSocket<Data>, m: Record<string, unknown>) {
   if (!room) return;
   switch (m.t) {
     case "start": room.start(s.id); break;
-    case "settings": room.configure(s.id, { showCategory: m.showCategory as boolean, lastGuess: m.lastGuess as boolean, categories: m.categories as never }); break;
+    case "settings": room.configure(s.id, { mode: m.mode as never, showCategory: m.showCategory as boolean, lastGuess: m.lastGuess as boolean, categories: m.categories as never }); break;
     case "openVote": room.openVote(s.id); break;
     case "vote": room.vote(s.id, str(m.target)); break;
     case "closeVote": room.closeVote(s.id); break;

@@ -95,3 +95,26 @@ test("the host picks categories", () => {
 test("every category has 20 different words", () => {
   for (const c of ALL_CATEGORIES) expect(new Set(WORDS[c]).size).toBe(20);
 });
+
+test("an unaware impostor sees exactly what the others see, until caught", () => {
+  for (let i = 0; i < 100; i++) {
+    const room = new Room("TEST");
+    for (let n = 0; n < 4; n++) room.join(`p${n}`, `P${n}`);
+    room.configure("p0", { mode: "unaware", showCategory: false });
+    room.start("p0");
+    const r = room.round!, imp = r.impostor, crew = r.active.filter((id) => id !== imp);
+    expect(WORDS[r.category]).toContain(r.decoy!);
+    expect(r.decoy).not.toBe(r.word);
+    const same = () => {
+      expect(room.view(imp).round).toEqual({ ...room.view(crew[0]!).round!, word: r.decoy });
+      // The others' phones must not reveal that a second word exists.
+      expect(JSON.stringify(room.view(crew[0]!))).not.toContain(`"${r.decoy}"`);
+    };
+    same(); room.openVote("p0"); same();
+    for (const c of crew) room.vote(c, imp);
+    room.vote(imp, crew[0]!);
+    expect(room.view(imp).round).toMatchObject({ isImpostor: true, word: null });
+    room.judge(crew[0]!, false);
+    expect(room.view(imp).round!.result!.decoy).toBe(r.decoy);
+  }
+});
