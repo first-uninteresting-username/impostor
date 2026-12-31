@@ -1,0 +1,70 @@
+// The Polish text is the key, also for messages from the server. Adding a language means adding a dictionary like this one.
+export const EN: Record<string, string> = {
+  // home
+  "Wszyscy mają to samo hasło oprócz impostora. Mówcie na głos po jednym słowie i odkryjcie, kto blefuje.": "Everyone gets the same secret word except the impostor. Say one word each out loud and find out who is bluffing.",
+  "Twój nick": "Your name", "Twój kolor": "Your color", "Dostaniesz wolny kolor. Stuknij, aby wybrać.": "You'll get a free color. Tap to choose.",
+  "Dołącz do gry": "Join game", "Wróć do gry": "Return to game", "Wróć do poprzedniej gry": "Return to previous game", "runda": "round", "Nowy pokój": "New room",
+  "Jedna osoba tworzy pokój i wysyła reszcie link.": "One person creates a room and sends everyone the link.",
+  "To okno innej aplikacji, a nie zwykła przeglądarka. Jeśli coś nie działa, otwórz link w przeglądarce.": "This window belongs to another app and isn't a regular browser. If something doesn't work, open the link in your browser.",
+  "Skopiuj link": "Copy link", "Skopiowano link": "Link copied",
+  // connection
+  "Łączę ponownie…": "Reconnecting…", "Łączę, zaraz wejdziesz…": "Connecting, you'll be in shortly…", "Gra jest otwarta w innej karcie": "The game is open in another tab",
+  // lobby and settings
+  "Nowa gra": "New game", "Runda {n}": "Round {n}", "Gracze {n}/{max}": "Players {n}/{max}", "gospodarz": "host", "ty": "you",
+  "poza grą, może wrócić": "left, can come back", "telefon uśpiony": "phone asleep",
+  "Zeskanujcie kod aparatem albo wyślij link.": "Scan the code with a camera, or send the link.", "Wyślij link": "Send link", "Kod QR z linkiem do pokoju": "QR code with the room link",
+  "Tryb gry": "Game mode", "Klasyczny": "Classic", "Impostor wie, kim jest, i nie zna hasła.": "The impostor knows their role but not the word.",
+  "Nieświadomy impostor": "Unaware impostor", "Dostaje inne słowo z tej samej kategorii i nic o tym nie wie.": "Gets a different word from the same category and doesn't know it.",
+  "Kategorie": "Categories", "Wszystkie": "All", "Zaznacz wszystkie": "Select all", "Odznacz wszystkie": "Clear all", "Potwierdź": "Confirm",
+  "Język haseł": "Language of the words", "polski": "Polish", "angielski": "English",
+  "Tryb tekstowy": "Text mode", "Podpowiedzi i rozmowa na piśmie, gdy ktoś gra zdalnie lub słabo słyszy": "Typed clues and chat, for players who are away or hard of hearing",
+  "Kategoria dla impostora": "Category for the impostor", "Impostor widzi kategorię hasła": "The impostor sees the word's category",
+  "Ostatnia szansa": "Last chance", "Złapany impostor może odgadnąć hasło": "A caught impostor may guess the word",
+  "Tryb: {mode}. Język haseł: {words}. Rundę zaczyna {name}.": "Mode: {mode}. Words: {words}. {name} starts the round.", "tekstowy": "text",
+  "Brakuje graczy: {n}": "Players needed: {n}", "Zaczynamy": "Start", "Następna runda": "Next round",
+  // round
+  "Runda już trwa": "A round is in progress", "Grasz od następnej": "You're in from the next one", "Bez kategorii": "No category", "Jesteś impostorem": "You're the impostor",
+  "Przytrzymaj, aby zobaczyć kartę": "Hold to see your card", "Zaczyna {name}": "{name} starts",
+  "Po kolei mówcie na głos po jednym słowie związanym z hasłem.": "Take turns saying one word related to the secret word.",
+  "Po kolei piszcie po jednym słowie związanym z hasłem.": "Take turns typing one word related to the secret word.",
+  "Wystarczy jedna kolejka.": "One time around is enough.", "Zróbcie 2 kolejki.": "Go around twice.",
+  "Potem ustalcie, kto blefuje.": "Then work out who is bluffing.", "Potem ustalcie, kto ma inne słowo. To możesz być ty!": "Then work out who has a different word. It could be you!",
+  "Głosujemy": "Vote", "Głosowanie włącza {name}.": "{name} opens the vote.",
+  "Podpowiedzi": "Clues", "Twoja kolej": "Your turn", "Teraz {name}": "Now: {name}", "Pomiń": "Skip", "Czat": "Chat",
+  "Twoja kolej: jedno słowo": "Your turn: one word", "Hasło to…": "The word is…", "Wiadomość": "Message", "Wyślij": "Send",
+  // vote and guess
+  "Kto jest impostorem?": "Who is the impostor?", "Trwa głosowanie": "Voting in progress", "Głosy: {n}": "Votes: {n}", "Zakończ głosowanie": "End voting",
+  "Wpadka!": "Busted!", "To ty masz inne słowo niż reszta.": "You're the one with the different word.",
+  "Napisz, jakie jest hasło. Trafienie to 3 punkty.": "Type what the secret word is. A correct guess is worth 3 points.",
+  "Powiedz na głos, jakie jest hasło. Trafienie to 3 punkty.": "Say out loud what the secret word is. A correct guess is worth 3 points.",
+  "Twoja odpowiedź": "Your answer", "Odpowiedź impostora": "The impostor's answer", "Czekamy…": "Waiting…",
+  "To {name}. Ma jedną szansę, żeby odgadnąć hasło.": "It's {name}. They get one chance to guess the word.", "Pudło": "Wrong", "Odgadnięte": "Correct",
+  // results
+  "Impostor ucieka!": "The impostor escapes!", "{name} zostaje na wolności.": "{name} got away with it.",
+  "Impostor złapany!": "Impostor caught!", "{name} wpada, ale odgaduje hasło.": "{name} was caught, but guessed the word.", "To {name}.": "It was {name}.",
+  "Impostor uciekł": "The impostor left", "{name} wychodzi z gry.": "{name} left the game.", "Koniec rundy": "Round over", "Zostało za mało graczy.": "Too few players left.",
+  "Słowo impostora: {word}": "The impostor's word: {word}", "Wyniki": "Scores", "Głosy": "Votes", "{n} pkt": "{n} pts",
+  "Trafny głos: 3 pkt. Impostor: 1 pkt za każdy błędny głos i 3 pkt za odgadnięcie hasła.": "Correct vote: 3 pts. Impostor: 1 pt for every wrong vote and 3 pts for guessing the word.",
+  // dialogs
+  "Zaproś do gry": "Invite players", "Zaproś do pokoju": "Invite to the room", "Zamknij": "Close", "Anuluj": "Cancel", "Zapisz": "Save", "Kod hex": "Hex code",
+  "Wybierz dowolny kolor": "Pick any color", "Zmień swój kolor": "Change your color", "Usuń": "Remove", "Usuń: {name}": "Remove: {name}", "Usunąć gracza {name}?": "Remove {name}?",
+  "Wyjść z gry?": "Leave the game?", "Gra potoczy się dalej, a ty możesz wrócić przez 2 godziny. Punkty zostają.": "The game goes on without you, and you can return within 2 hours. You keep your points.",
+  "Zostań": "Stay", "Wyjdź": "Leave",
+  // messages from the server
+  "Głosowanie już ruszyło": "Voting has already started", "Głosowanie już się skończyło": "Voting is already over", "Grasz od następnej rundy": "You're in from the next round",
+  "Masz tylko jedną próbę": "You only get one guess", "Minimalna liczba graczy: 3": "You need at least 3 players", "Najpierw wpisz swój nick": "Enter your name first",
+  "Nie możesz głosować na tę osobę": "You can't vote for this player", "Nie możesz użyć swojego słowa z karty": "You can't use the word on your card",
+  "Ocenia ktoś, kto zna hasło": "Someone who knows the word has to judge", "Runda już się skończyła": "The round is already over", "Serwer jest pełny, spróbuj za chwilę": "The server is full, try again in a moment",
+  "Tego pokoju już nie ma": "This room no longer exists", "Ten pokój jest pełny": "This room is full", "To może zrobić tylko gospodarz": "Only the host can do that", "To nie twoja kolej": "It's not your turn",
+  "To słowo już padło": "That word has already been used", "Tylko jedno słowo": "One word only", "Wybierz co najmniej jedną kategorię": "Choose at least one category",
+  "Zasady można zmienić między rundami": "Settings can be changed between rounds", "Zgaduje tylko impostor": "Only the impostor guesses",
+  "Gospodarz usunął cię z pokoju": "The host removed you from the room", "Zwolnij trochę": "Slow down a little",
+  // categories
+  "Przedmioty codziennego użytku": "Everyday objects", "Sławne osoby": "Famous people", "Jedzenie i napoje": "Food and drinks", "Zwierzęta": "Animals", "Marki i logo": "Brands and logos",
+  "Kolory i kształty": "Colors and shapes", "Kraje i miasta": "Countries and cities", "Emocje i uczucia": "Emotions and feelings", "Hobby i aktywności": "Hobbies and activities",
+  "Kultura internetowa": "Internet culture", "Kuchnia i gotowanie": "Kitchen and cooking", "Filmy i seriale": "Movies and TV shows", "Muzyka i zespoły": "Music and bands", "Zawody": "Jobs",
+  "Szkoła i edukacja": "School and education", "Nauka i technologia": "Science and technology", "Sport": "Sports", "Superbohaterowie": "Superheroes", "Transport": "Transport", "Gry wideo": "Video games", "Pogoda i przyroda": "Weather and nature",
+  // colors
+  "czerwony": "red", "pomarańczowy": "orange", "żółty": "yellow", "zielony": "green", "turkusowy": "teal", "niebieski": "blue", "fioletowy": "purple", "różowy": "pink", "brązowy": "brown", "szary": "gray",
+  "łososiowy": "salmon", "brzoskwiniowy": "peach", "limonkowy": "lime", "miętowy": "mint", "błękitny": "light blue", "kobaltowy": "cobalt", "lawendowy": "lavender", "pudrowy róż": "powder pink", "czarny": "black", "biały": "white",
+};

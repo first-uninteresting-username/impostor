@@ -124,7 +124,10 @@ function handle(ws: ServerWebSocket<Data>, m: Record<string, unknown>) {
       if (room.has(s.id)) return enter(s, room);
       if (room.full) throw new RuleError("Ten pokój jest pełny");
     }
-    room ??= createRoom();
+    if (!room) {
+      room = createRoom();
+      if (m.lang === "en") room.settings.language = "en";
+    }
     room.join(s.id, name, m.color);
     return enter(s, room);
   }
@@ -135,7 +138,7 @@ function handle(ws: ServerWebSocket<Data>, m: Record<string, unknown>) {
   switch (m.t) {
     case "color": room.recolor(s.id, m.color); break;
     case "start": room.start(s.id); break;
-    case "settings": room.configure(s.id, { mode: m.mode as never, text: m.text as boolean, showCategory: m.showCategory as boolean, lastGuess: m.lastGuess as boolean, categories: m.categories as never }); break;
+    case "settings": room.configure(s.id, { mode: m.mode as never, language: m.language as never, text: m.text as boolean, showCategory: m.showCategory as boolean, lastGuess: m.lastGuess as boolean, categories: m.categories as never }); break;
     case "clue": room.clue(s.id, str(m.text)); break;
     case "skipClue": room.skipClue(s.id); break;
     case "chat": room.say(s.id, str(m.text)); break;

@@ -3,6 +3,7 @@ import { Room, RULES } from "../src/game";
 import { ALL_CATEGORIES } from "../src/categories";
 import { PALETTE, parseHex, textOn } from "../src/colors";
 import { WORDS } from "../src/words";
+import { WORDS_EN } from "../src/words.en";
 
 function started(n = 4) {
   const room = new Room("TEST");
@@ -145,7 +146,7 @@ test("the host picks categories", () => {
 });
 
 test("every category has 20 different words", () => {
-  for (const c of ALL_CATEGORIES) expect(new Set(WORDS[c]).size).toBe(20);
+  for (const c of ALL_CATEGORIES) for (const words of [WORDS, WORDS_EN]) expect(new Set(words[c]).size).toBe(20);
 });
 
 test("an unaware impostor sees exactly what the others see, until caught", () => {
@@ -218,4 +219,19 @@ test("text mode: one written guess, and chat only when it is on", () => {
   expect(room.view(other).round!.guess).toBe("kot");
   const plain = new Room("X"); plain.join("a", "A"); plain.say("a", "hej");
   expect(plain.chat).toEqual([]);
+});
+
+test("English words, and saved games from before there was a choice", () => {
+  const { room } = started();
+  const old = JSON.parse(JSON.stringify(room));
+  delete old.settings.language;
+  expect(Room.restore(old, Math.random, 0).settings.language).toBe("pl");
+  const en = new Room("EN");
+  for (const id of ["a", "b", "c"]) en.join(id, id);
+  en.configure("a", { language: "en", mode: "unaware" });
+  en.configure("a", { language: "xx" as never });
+  en.start("a");
+  const r = en.round!;
+  expect(WORDS_EN[r.category]).toContain(r.word);
+  expect(WORDS_EN[r.category]).toContain(r.decoy!);
 });

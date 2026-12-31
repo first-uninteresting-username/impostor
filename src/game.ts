@@ -3,6 +3,7 @@
 import { ALL_CATEGORIES, type Category } from "./categories";
 import { PALETTE, parseHex } from "./colors";
 import { WORDS } from "./words";
+import { WORDS_EN } from "./words.en";
 
 export const RULES = {
   minPlayers: 3,
@@ -18,8 +19,11 @@ export const RULES = {
 export type Phase = "lobby" | "talk" | "vote" | "guess" | "results";
 /** classic: the impostor knows, and has no word. unaware: they get another word and are not told. */
 export type Mode = "classic" | "unaware";
+export type Language = "pl" | "en";
+const DECK = { pl: WORDS, en: WORDS_EN };
+
 /** text: clues, discussion and the last guess are typed, for players who are away or can't hear well. */
-export type Settings = { mode: Mode; text: boolean; showCategory: boolean; lastGuess: boolean; categories: Category[] };
+export type Settings = { mode: Mode; /** of the words; each player picks their own language for the page */ language: Language; text: boolean; showCategory: boolean; lastGuess: boolean; categories: Category[] };
 export type Outcome = "escaped" | "guessed" | "caught" | "impostor-left" | "too-few";
 /** out: left on purpose, so the game doesn't wait for them. goneSince alone: the phone is locked. */
 type Player = { id: string; name: string; color: string; score: number; goneSince: number | null; out: boolean };
@@ -52,7 +56,7 @@ export class Room {
   round: Round | null = null;
   roundNo = 0;
   chat: { id: string; name: string; text: string }[] = [];
-  settings: Settings = { mode: "classic", text: false, showCategory: true, lastGuess: true, categories: ALL_CATEGORIES };
+  settings: Settings = { mode: "classic", language: "pl", text: false, showCategory: true, lastGuess: true, categories: ALL_CATEGORIES };
   private used = new Set<string>();
 
   constructor(readonly code: string, private random: () => number = Math.random) {}
@@ -68,7 +72,7 @@ export class Room {
     room.players = s.players.map((p) => ({ ...p, goneSince: p.goneSince ?? now })); // nobody is connected yet
     room.phase = s.phase;
     room.roundNo = s.roundNo;
-    room.settings = s.settings;
+    room.settings = { ...room.settings, ...s.settings }; // a saved game may lack newer settings
     room.chat = s.chat;
     room.used = new Set(s.used);
     room.round = s.round && { ...s.round, votes: new Map(s.round.votes), gained: new Map(s.round.gained) };
@@ -140,6 +144,7 @@ export class Room {
     this.needHost(id);
     if (!this.between) throw new RuleError("Zasady można zmienić między rundami");
     if (s.mode === "classic" || s.mode === "unaware") this.settings.mode = s.mode;
+    if (s.language === "pl" || s.language === "en") this.settings.language = s.language;
     if (typeof s.text === "boolean") this.settings.text = s.text;
     if (typeof s.showCategory === "boolean") this.settings.showCategory = s.showCategory;
     if (typeof s.lastGuess === "boolean") this.settings.lastGuess = s.lastGuess;
@@ -155,12 +160,13 @@ export class Room {
     if (!this.between) throw new RuleError("Runda już trwa");
     const active = this.players.filter((p) => !p.out).map((p) => p.id);
     if (active.length < RULES.minPlayers) throw new RuleError(`Minimalna liczba graczy: ${RULES.minPlayers}`);
-    const all = this.settings.categories.flatMap((category) => WORDS[category].map((word) => ({ category, word })));
+    const words = DECK[this.settings.language];
+    const all = this.settings.categories.flatMap((category) => words[category].map((word) => ({ category, word })));
     let pool = all.filter((x) => !this.used.has(x.word));
     if (!pool.length) { this.used.clear(); pool = all; }
     const { category, word } = this.pick(pool);
     this.used.add(word);
-    const decoy = this.settings.mode === "unaware" ? this.pick(WORDS[category].filter((w) => w !== word)) : null;
+    const decoy = this.settings.mode === "unaware" ? this.pick(words[category].filter((w) => w !== word)) : null;
     const impostor = this.pick(active);
     const starter = this.pick(active);
     const from = active.indexOf(starter), order = [...active.slice(from), ...active.slice(0, from)];
