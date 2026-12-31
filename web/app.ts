@@ -24,6 +24,7 @@ let ws: WebSocket | undefined;
 let room: View | null = null;
 let lobbies: Lobby[] = [];
 let ready = false;
+let pending: object | null = null;
 let peeking = false;
 let stale = false; // an update arrived while the card was held
 let screen = "";
@@ -52,6 +53,8 @@ function connect() {
     if (m.t === "lobbies") { lobbies = m.lobbies; renderLobbies(); }
     if (m.t === "state") {
       room = m.room;
+      if (!room && pending) send(pending);
+      pending = null;
       keepAwake();
       if (peeking) stale = true; else render();
     }
@@ -81,7 +84,8 @@ function enter(m: object) {
   const name = $<HTMLInputElement>("name");
   if (!name.value.trim()) { name.focus(); return say("Najpierw wpisz swój nick"); }
   localStorage.setItem("name", name.value.trim());
-  send({ ...m, name: name.value });
+  // Tapped before the connection was up: go in as soon as it is.
+  if (ready) send({ ...m, name: name.value }); else pending = { ...m, name: name.value };
 }
 
 function field(id: string, label: string, props: Partial<HTMLInputElement>) {
