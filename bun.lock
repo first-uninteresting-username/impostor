@@ -1,0 +1,19 @@
+{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "impostor",
+      "dependencies": {
+        "beercss": "^5.0.4",
+      },
+    },
+  },
+  "packages": {
+    "@material/material-color-utilities": ["@material/material-color-utilities@0.3.0", "", {}, "sha512-ztmtTd6xwnuh2/xu+Vb01btgV8SQWYCaK56CkRK8gEkWe5TuDyBcYJ0wgkMRn+2VcE9KUmhvkz+N9GHrqw/C0g=="],
+
+    "beercss": ["beercss@5.0.4", "", { "dependencies": { "material-dynamic-colors": "^1.2.0" } }, "sha512-Fjh+l4f3HlqukGlE4WmEHQRcsDjLE9G/uhWobwxXm/8J/mTOT9N1SiYXgnmZDErMniiqhtxA3qP5ob5zEI1zjg=="],
+
+    "material-dynamic-colors": ["material-dynamic-colors@1.2.1", "", { "dependencies": { "@material/material-color-utilities": "^0.3.0" }, "bin": { "material-dynamic-colors": "cli.js" } }, "sha512-LGEWPDadMT0blNj/B+b/hMQJZGPDMbR3MBaXLAAoVcGTfdPH4190DUWkM3SE9RGsp844Y49fE1RXxAYmQ2ofag=="],
+  }
+}

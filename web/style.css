@@ -1,0 +1,58 @@
+/* Beer CSS (Material 3) does the components; this file only does the app layout. */
+@font-face { font-family: Icons; src: url(./icons.woff2) format("woff2"); font-display: block; }
+:root { --font-icon: Icons; --font: Roboto, system-ui, sans-serif; }
+[hidden] { display: none !important; }
+html { height: 100%; }
+body {
+  display: flex; flex-direction: column; height: 100dvh; max-width: 30rem; margin: 0 auto; overflow: hidden;
+  background: var(--surface); color: var(--on-surface);
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+button { touch-action: manipulation; box-sizing: border-box; }
+
+#top { display: flex; align-items: center; gap: .25rem; padding: .5rem 1rem .5rem .5rem; min-height: 4rem; flex: none; }
+#top:empty { display: none; }
+#top h6 { flex: 1; margin: 0; }
+#main { flex: 1; min-height: 0; width: 100%; margin: 0; overflow-y: auto; padding: .5rem 1rem 1.5rem; display: flex; flex-direction: column; gap: 1rem; }
+#main > * { margin: 0; flex: none; }
+#main button.wide { width: 100%; }
+#main h5, #main h6, #main p { margin: 0; }
+.home { padding-top: 2rem !important; }
+.invite { flex: none; }
+.home h2 { font-weight: 500; letter-spacing: -.02em; }
+.muted { color: var(--on-surface-variant); }
+.pair { display: flex; gap: .5rem; align-items: center; }
+.pair > * { flex: 1; margin: 0 !important; }
+.pair > button { flex: none; }
+.pair.even > button { flex: 1; padding: 0 .75rem; }
+.section { display: flex; flex-direction: column; gap: .5rem; }
+
+.rows { list-style: none; margin: 0; padding: 0; border-radius: 1rem; overflow: hidden; display: flex; flex-direction: column; gap: 2px; }
+.rows > li, .rows > button {
+  display: flex; align-items: center; justify-content: flex-start; gap: .75rem; width: 100%; min-height: 3.5rem; height: auto; margin: 0;
+  padding: .5rem 1rem; border-radius: .25rem; background: var(--surface-container); color: var(--on-surface); text-align: start; font-size: 1rem; font-weight: 400;
+}
+.rows .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.rows small, .option small { display: block; color: var(--on-surface-variant); font-size: .875rem; line-height: 1.35; font-weight: 400; }
+.rows .end { flex: none; }
+.rows .away { opacity: .5; }
+.rows > button[aria-pressed=true] { background: var(--secondary-container); color: var(--on-secondary-container); font-weight: 500; }
+.avatar { flex: none; width: 2.25rem; height: 2.25rem; border-radius: 50%; display: grid; place-items: center; font-weight: 500; background: var(--primary-container); color: var(--on-primary-container); }
+.avatar.c1 { background: var(--tertiary-container); color: var(--on-tertiary-container); }
+.avatar.c2 { background: var(--secondary-container); color: var(--on-secondary-container); }
+.avatar.c3 { background: var(--inverse-surface); color: var(--inverse-on-surface); }
+
+/* Both roles get the same colors: neighbours must not be able to tell them apart. */
+.card { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .5rem; width: 100%; height: auto; min-height: 12rem; padding: 1.5rem; border-radius: 1.75rem; text-align: center; background: var(--primary-container); color: var(--on-primary-container); font-weight: 400; }
+.card b { font-size: 2rem; line-height: 1.2; font-weight: 500; overflow-wrap: anywhere; white-space: normal; }
+.card i { font-size: 2.5rem; width: 2.5rem; height: 2.5rem; }
+button.card { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.option { display: flex; align-items: center; gap: 1rem; min-height: 3.5rem; cursor: pointer; font-size: 1rem; line-height: 1.4; }
+.option > :first-child { flex: 1; white-space: normal; }
+.emoji { font-size: 1.5rem; width: 2rem; text-align: center; }
+#categories[open] { display: flex; flex-direction: column; gap: 1rem; max-height: 85dvh; margin: auto auto 0; overflow: hidden; padding-bottom: max(1.5rem, env(safe-area-inset-bottom)); }
+#categories > * { margin: 0; flex: none; }
+#categories > #categories-list { flex: 0 1 auto; overflow-y: auto; overscroll-behavior: contain; min-height: 0; }
+#categories-list > button { flex: none; }
+dialog:modal { inset: 0; margin: auto; translate: none; transform: none; width: min(26rem, 100vw - 2rem); max-width: none; height: fit-content; }
+dialog#categories:modal { width: min(30rem, 100vw); margin: auto auto 0; border-radius: 1.75rem 1.75rem 0 0; }
