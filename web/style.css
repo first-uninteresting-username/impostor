@@ -41,10 +41,15 @@ button { touch-action: manipulation; box-sizing: border-box; }
 
 button.avatar { padding: 0; margin: 0; min-width: 0; font-size: 1rem; }
 .rows button.avatar { outline: 2px solid var(--outline); outline-offset: 2px; }
-.swatches { display: grid; grid-template-columns: repeat(5, 3rem); justify-content: space-between; gap: .75rem; }
-.swatches .avatar { width: 3rem; height: 3rem; }
+.swatches { display: grid; grid-template-columns: repeat(5, 2.75rem); justify-content: space-between; gap: .625rem; margin: 1rem 0; }
+.swatches .avatar { width: 2.75rem; height: 2.75rem; border: 1px solid var(--outline-variant); }
 .swatches .avatar[aria-pressed=true] { outline: 3px solid var(--primary); outline-offset: 2px; }
-#color-list { margin: 1rem 0; }
+#color-preview { flex: none; border: 1px solid var(--outline-variant); }
+/* The system color picker, shown as a rainbow button. */
+#color-picker { flex: none; appearance: none; position: static; opacity: 1; inline-size: 3rem; block-size: 3rem; padding: 0; border: 0; border-radius: 50%; cursor: pointer; background: conic-gradient(red, yellow, lime, aqua, blue, magenta, red); }
+#color-picker::-webkit-color-swatch-wrapper { padding: .625rem; }
+#color-picker::-webkit-color-swatch { border: 2px solid #fff; border-radius: 50%; }
+#color-picker::-moz-color-swatch { border: 2px solid #fff; border-radius: 50%; width: 1.75rem; height: 1.75rem; margin: auto; }
 
 /* Both roles get the same colors: neighbours must not be able to tell them apart. */
 .card { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .5rem; width: 100%; height: auto; min-height: 12rem; padding: 1.5rem; border-radius: 1.75rem; text-align: center; background: var(--primary-container); color: var(--on-primary-container); font-weight: 400; }

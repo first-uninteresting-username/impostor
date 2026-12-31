@@ -1,6 +1,7 @@
 import type { ServerWebSocket } from "bun";
 import index from "../web/index.html";
 import { Room, RuleError, type View } from "./game";
+import { Store } from "./store";
 
 export type ServerMessage =
   | { t: "welcome"; token: string }
@@ -17,10 +18,13 @@ const rooms = new Map<string, Room>();
 const sessions = new Map<string, Session>(); // by token
 const byId = new Map<string, Session>();
 
+const store = new Store(process.env.DB_PATH ?? "impostor.db");
 const secureRandom = () => crypto.getRandomValues(new Uint32Array(1))[0]! / 2 ** 32;
 const send = (ws: ServerWebSocket<Data> | null, m: ServerMessage) => { ws?.send(JSON.stringify(m)); };
 
+/** Every change to a room ends here, so this is also where it is saved. */
 function broadcast(room: Room) {
+  store.saveRoom(room);
   for (const p of room.players) {
     const s = byId.get(p.id);
     if (s?.room === room) send(s.ws, { t: "state", room: room.view(p.id) });
@@ -39,6 +43,11 @@ function createRoom() {
 /** The room this player left but can still return to. */
 const seat = (s: Session) => (s.last && rooms.get(s.last.code) === s.last && s.last.has(s.id) ? s.last : null);
 
+function saveSession(s: Session) {
+  if (s.room || seat(s)) store.saveSession({ token: s.token, id: s.id, room: s.room?.code ?? null, last: s.last?.code ?? null });
+  else store.deleteSession(s.token);
+}
+
 function sendHome(s: Session) {
   const last = seat(s);
   send(s.ws, { t: "state", room: null, resume: last && { code: last.code, roundNo: last.roundNo } });
@@ -49,6 +58,7 @@ function enter(s: Session, room: Room) {
   s.room = s.last = room;
   room.setConnected(s.id, true, Date.now());
   broadcast(room);
+  saveSession(s);
 }
 
 function exit(s: Session) {
@@ -57,6 +67,7 @@ function exit(s: Session) {
   s.room = null;
   room.exit(s.id, Date.now());
   broadcast(room);
+  saveSession(s);
 }
 
 /** Takes the seat away for good. */
@@ -65,7 +76,8 @@ function remove(room: Room, id: string) {
   const s = byId.get(id);
   if (s?.room === room) { s.room = null; sendHome(s); }
   if (room.players.length) broadcast(room);
-  else rooms.delete(room.code);
+  else { rooms.delete(room.code); store.deleteRoom(room.code); }
+  if (s) saveSession(s);
 }
 
 const str = (x: unknown) => (typeof x === "string" ? x : "");
@@ -113,7 +125,7 @@ function handle(ws: ServerWebSocket<Data>, m: Record<string, unknown>) {
       if (room.full) throw new RuleError("Ten pokój jest pełny");
     }
     room ??= createRoom();
-    room.join(s.id, name, m.color as number);
+    room.join(s.id, name, m.color);
     return enter(s, room);
   }
   if (m.t === "leave") { exit(s); return sendHome(s); }
@@ -121,7 +133,7 @@ function handle(ws: ServerWebSocket<Data>, m: Record<string, unknown>) {
   const room = s.room;
   if (!room) return;
   switch (m.t) {
-    case "color": room.recolor(s.id, m.color as number); break;
+    case "color": room.recolor(s.id, m.color); break;
     case "start": room.start(s.id); break;
     case "settings": room.configure(s.id, { mode: m.mode as never, text: m.text as boolean, showCategory: m.showCategory as boolean, lastGuess: m.lastGuess as boolean, categories: m.categories as never }); break;
     case "clue": room.clue(s.id, str(m.text)); break;
@@ -141,6 +153,18 @@ function handle(ws: ServerWebSocket<Data>, m: Record<string, unknown>) {
     default: return;
   }
   broadcast(room);
+}
+
+{
+  const now = Date.now(), saved = store.load(secureRandom, now);
+  for (const room of saved.rooms) rooms.set(room.code, room);
+  for (const { token, id, room, last } of saved.sessions) {
+    const at = (code: string | null) => { const r = code ? rooms.get(code) : undefined; return r?.has(id) ? r : null; };
+    const s: Session = { id, token, room: at(room), last: at(last), ws: null, lastSeen: now };
+    sessions.set(token, s);
+    byId.set(id, s);
+  }
+  if (rooms.size) console.log(`Restored rooms: ${rooms.size}`);
 }
 
 const server = Bun.serve<Data>({
@@ -189,7 +213,10 @@ setInterval(() => {
   const now = Date.now();
   for (const room of rooms.values()) for (const id of room.expired(now)) remove(room, id);
   for (const s of sessions.values())
-    if (!s.ws && !s.room && !seat(s) && now - s.lastSeen > 60_000) { sessions.delete(s.token); byId.delete(s.id); }
+    if (!s.ws && !s.room && !seat(s) && now - s.lastSeen > 60_000) { sessions.delete(s.token); byId.delete(s.id); store.deleteSession(s.token); }
 }, 500);
+
+// Everything is already saved; closing only tidies up the database files.
+for (const signal of ["SIGTERM", "SIGINT"] as const) process.on(signal, () => { store.close(); process.exit(0); });
 
 console.log(`Impostor on ${server.url}`);

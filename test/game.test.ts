@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { Room, RULES } from "../src/game";
 import { ALL_CATEGORIES } from "../src/categories";
+import { PALETTE, parseHex, textOn } from "../src/colors";
 import { WORDS } from "../src/words";
 
 function started(n = 4) {
@@ -83,11 +84,29 @@ test("exiting doesn't break the round, even for the impostor, and the seat waits
 });
 
 test("colors: the chosen one, or a free one", () => {
-  const room = new Room("TEST");
-  room.join("a", "A"); room.join("b", "B", 5); room.join("c", "C"); room.join("d", "D", 99);
-  expect(room.players.map((p) => p.color)).toEqual([0, 5, 1, 2]);
-  room.recolor("a", 7); room.recolor("b", -1);
-  expect(room.players.map((p) => p.color)).toEqual([7, 5, 1, 2]);
+  const room = new Room("TEST"), [first, second] = [PALETTE[0]![0], PALETTE[1]![0]];
+  room.join("a", "A"); room.join("b", "B", "#ABCDEF"); room.join("c", "C", "red;}"); 
+  expect(room.players.map((p) => p.color)).toEqual([first, "#abcdef", second]);
+  room.recolor("a", "123"); room.recolor("b", "url(x)");
+  expect(room.players.map((p) => p.color)).toEqual(["#112233", "#abcdef", second]);
+  expect([parseHex(" #FFF "), parseHex("12345"), parseHex(7), parseHex("")]).toEqual(["#ffffff", null, null, null]);
+  expect([textOn("#fafafa"), textOn("#212121"), textOn("#fbc02d")]).toEqual(["#000", "#fff", "#000"]);
+  expect(new Set(PALETTE.map(([hex]) => hex)).size).toBe(PALETTE.length);
+  expect(PALETTE.every(([hex]) => parseHex(hex) === hex)).toBe(true);
+});
+
+test("a saved room continues exactly where it was", () => {
+  const { room, r, crew, imp } = started();
+  room.openVote("p0"); room.vote(crew[0]!, imp); room.exit(crew[1]!, 5);
+  const back = Room.restore(JSON.parse(JSON.stringify(room)), Math.random, 9);
+  expect(back.players.map((p) => p.goneSince).sort()).toEqual([5, 9, 9, 9]);
+  for (const p of room.players) back.setConnected(p.id, true, 9), room.setConnected(p.id, true, 9);
+  for (const p of room.players) expect(back.view(p.id)).toEqual(room.view(p.id));
+  for (const id of [...crew.slice(1)]) back.vote(id, imp);
+  back.vote(imp, crew[0]!);
+  back.judge(crew[0]!, true);
+  expect(score(back, crew[0]!)).toBe(3);
+  expect(JSON.parse(JSON.stringify(back)).used).toEqual([r.word]);
 });
 
 test("removing a player mid-round", () => {

@@ -1,7 +1,7 @@
 // All game rules live here. The game is played out loud, in person: phones deal the cards,
 // collect the votes and keep score. No sockets in this file.
 import { ALL_CATEGORIES, type Category } from "./categories";
-import { COLORS } from "./colors";
+import { PALETTE, parseHex } from "./colors";
 import { WORDS } from "./words";
 
 export const RULES = {
@@ -22,7 +22,7 @@ export type Mode = "classic" | "unaware";
 export type Settings = { mode: Mode; text: boolean; showCategory: boolean; lastGuess: boolean; categories: Category[] };
 export type Outcome = "escaped" | "guessed" | "caught" | "impostor-left" | "too-few";
 /** out: left on purpose, so the game doesn't wait for them. goneSince alone: the phone is locked. */
-type Player = { id: string; name: string; color: number; score: number; goneSince: number | null; out: boolean };
+type Player = { id: string; name: string; color: string; score: number; goneSince: number | null; out: boolean };
 type Round = {
   category: Category;
   word: string;
@@ -46,8 +46,6 @@ const norm = (s: string) => s.toLowerCase().replaceAll("ł", "l").normalize("NFK
 /** A rule was broken; the message is shown to the player. */
 export class RuleError extends Error {}
 
-const validColor = (c: unknown): c is number => Number.isInteger(c) && (c as number) in COLORS;
-
 export class Room {
   players: Player[] = [];
   phase: Phase = "lobby";
@@ -59,6 +57,24 @@ export class Room {
 
   constructor(readonly code: string, private random: () => number = Math.random) {}
 
+  /** Everything needed to continue after a restart; see store.ts. Includes the secrets. */
+  toJSON() {
+    const { code, players, phase, roundNo, settings, chat, round: r } = this;
+    return { code, players, phase, roundNo, settings, chat, used: [...this.used], round: r && { ...r, votes: [...r.votes], gained: [...r.gained] } };
+  }
+
+  static restore(s: ReturnType<Room["toJSON"]>, random: () => number, now: number) {
+    const room = new Room(s.code, random);
+    room.players = s.players.map((p) => ({ ...p, goneSince: p.goneSince ?? now })); // nobody is connected yet
+    room.phase = s.phase;
+    room.roundNo = s.roundNo;
+    room.settings = s.settings;
+    room.chat = s.chat;
+    room.used = new Set(s.used);
+    room.round = s.round && { ...s.round, votes: new Map(s.round.votes), gained: new Map(s.round.gained) };
+    return room;
+  }
+
   /** The longest-seated player whose phone is on, so a locked phone never blocks the group. */
   get host() { return (this.players.find((p) => p.goneSince === null) ?? this.players[0])?.id; }
   get full() { return this.players.length >= RULES.maxPlayers; }
@@ -69,12 +85,12 @@ export class Room {
 
   has(id: string) { return this.players.some((p) => p.id === id); }
 
-  join(id: string, wanted: string, color?: number) {
+  join(id: string, wanted: string, color?: unknown) {
     if (this.full) throw new RuleError("Ten pokój jest pełny");
     let name = wanted;
     for (let n = 2; this.players.some((p) => p.name.toLowerCase() === name.toLowerCase()); n++) name = `${wanted} ${n}`;
-    const free = COLORS.findIndex((_, i) => !this.players.some((p) => p.color === i));
-    this.players.push({ id, name, color: validColor(color) ? color : Math.max(0, free), score: 0, goneSince: null, out: false });
+    const free = PALETTE.find(([hex]) => !this.players.some((p) => p.color === hex)) ?? PALETTE[0]!;
+    this.players.push({ id, name, color: parseHex(color) ?? free[0], score: 0, goneSince: null, out: false });
   }
 
   setConnected(id: string, connected: boolean, now: number) {
@@ -94,9 +110,10 @@ export class Room {
     this.checkVotes();
   }
 
-  recolor(id: string, color: number) {
+  recolor(id: string, color: unknown) {
     const p = this.players.find((p) => p.id === id);
-    if (p && validColor(color)) p.color = color;
+    const hex = parseHex(color);
+    if (p && hex) p.color = hex;
   }
 
   expired(now: number) {

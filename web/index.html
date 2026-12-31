@@ -31,9 +31,15 @@
     <nav class="right-align"><button class="transparent" data-close>Zamknij</button><button id="invite-send">Wyślij link</button></nav>
   </dialog>
   <dialog id="color">
-    <h5>Twój kolor</h5>
-    <div id="color-list"></div>
-    <nav class="right-align"><button class="transparent" data-close>Zamknij</button></nav>
+    <form id="color-form" autocomplete="off">
+      <div class="pair"><h5>Twój kolor</h5><span class="avatar" id="color-preview"></span></div>
+      <div id="color-list" class="swatches"></div>
+      <div class="pair">
+        <div class="field label border round"><input id="color-hex" placeholder=" " maxlength="7" spellcheck="false" autocapitalize="off"><label for="color-hex">Kod hex</label></div>
+        <input type="color" id="color-picker" aria-label="Wybierz dowolny kolor">
+      </div>
+      <nav class="right-align"><button type="button" class="transparent" data-close>Anuluj</button><button id="color-ok">Zapisz</button></nav>
+    </form>
   </dialog>
   <dialog id="kick">
     <h5 id="kick-title"></h5>

@@ -5,4 +5,4 @@ zbierają głosy i liczą punkty. Bun + WebSockety, wygląd Material 3 (Beer CSS
 
 - `bun install`, `bun run dev` (port 3000), `bun test`
 - Zasady i punkty: `src/game.ts` (`RULES`). Hasła: `src/words.ts`.
-- Pokoje są w pamięci: działa jedna replika, a restart kończy trwające gry.
+- Trwające gry są w SQLite (`DB_PATH`, domyślnie `impostor.db`), więc przetrwają restart. Działa jedna replika.

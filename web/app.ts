@@ -1,6 +1,6 @@
 import { ALL_CATEGORIES, CATEGORIES } from "../src/categories";
 import { renderSVG } from "uqr";
-import { COLORS } from "../src/colors";
+import { PALETTE, parseHex, textOn } from "../src/colors";
 import type { View } from "../src/game";
 import type { ServerMessage } from "../src/server";
 
@@ -125,49 +125,81 @@ function field(id: string, label: string, props: Partial<HTMLInputElement>) {
 }
 
 const letter = (name: string) => [...name][0]!.toUpperCase();
-const paint = (el: HTMLElement, color: number) => { const c = COLORS[color]; if (c) { el.style.background = c.bg; el.style.color = c.fg; } };
+const paint = (el: HTMLElement, hex: string) => { el.style.background = hex; el.style.color = textOn(hex); };
 
 function avatar(v: View, id: string, name: string) {
   const a = h("span", { className: "avatar" }, letter(name));
-  paint(a, v.players.find((p) => p.id === id)?.color ?? -1);
+  paint(a, v.players.find((p) => p.id === id)?.color ?? "#546e7a");
   a.ariaHidden = "true";
   return a;
 }
 
-/** The saved color, or undefined to get a free one from the server. */
+/** The saved color, or null to get a free one from the server. */
 function myColor() {
   const saved = localStorage.getItem("color");
-  return saved === null ? undefined : Number(saved);
+  if (saved && /^\d$/.test(saved)) return PALETTE[Number(saved)]![0]; // saved by an older version
+  return parseHex(saved);
 }
 
-function swatches(current: number | undefined, pick: (color: number) => void) {
-  const box = h("div", { className: "swatches" });
-  box.append(...COLORS.map((c, i) => {
-    const b = h("button", { type: "button", className: "avatar", title: c.name, onclick: () => {
-      for (const x of box.children) { x.ariaPressed = String(x === b); x.replaceChildren(...(x === b ? [icon("check")] : [])); }
-      pick(i);
-    } }, i === current && icon("check"));
-    b.ariaLabel = c.name;
-    b.ariaPressed = String(i === current);
-    paint(b, i);
+function pickColor(current: string, name: string, done: (hex: string) => void) {
+  const dialog = $<HTMLDialogElement>("color"), picker = $<HTMLInputElement>("color-picker"), code = $<HTMLInputElement>("color-hex");
+  const preview = $("color-preview"), ok = $<HTMLButtonElement>("color-ok"), list = $("color-list");
+  let chosen: string | null = current;
+  const choose = (hex: string | null, typed = false) => {
+    chosen = hex;
+    ok.disabled = !hex;
+    if (!hex) return;
+    paint(preview, hex);
+    picker.value = hex;
+    if (!typed) code.value = hex;
+    for (const b of list.children) {
+      const on = (b as HTMLElement).dataset.hex === hex;
+      b.ariaPressed = String(on);
+      b.replaceChildren(...(on ? [icon("check")] : []));
+    }
+  };
+  list.replaceChildren(...PALETTE.map(([hex, label]) => {
+    const b = h("button", { type: "button", className: "avatar", title: label, onclick: () => choose(hex) });
+    b.dataset.hex = hex;
+    b.ariaLabel = label;
+    paint(b, hex);
     return b;
   }));
-  return box;
+  preview.textContent = letter(name);
+  picker.oninput = () => choose(picker.value);
+  code.oninput = () => choose(parseHex(code.value), true);
+  $("color-form").onsubmit = (e) => {
+    e.preventDefault();
+    if (!chosen) return;
+    localStorage.setItem("color", chosen);
+    dialog.close();
+    done(chosen);
+  };
+  choose(current);
+  dialog.showModal();
 }
 
 function myAvatar(v: View, name: string) {
   const color = v.players.find((p) => p.id === v.you)!.color;
-  const b = h("button", { className: "avatar", onclick: () => {
-    $("color-list").replaceChildren(swatches(color, (c) => {
-      localStorage.setItem("color", String(c));
-      send({ t: "color", color: c });
-      $<HTMLDialogElement>("color").close();
-    }));
-    $<HTMLDialogElement>("color").showModal();
-  } }, letter(name));
+  const b = h("button", { className: "avatar", onclick: () => pickColor(color, name, (hex) => send({ t: "color", color: hex })) }, letter(name));
   b.ariaLabel = "Zmień swój kolor";
   paint(b, color);
   return b;
+}
+
+/** The color row on the home screen. */
+function colorRow() {
+  const nick = () => $<HTMLInputElement>("name")?.value.trim() || localStorage.getItem("name") || "?";
+  const face = h("span", { className: "avatar" }), note = h("small");
+  const draw = () => {
+    const color = myColor();
+    paint(face, color ?? "#546e7a");
+    face.textContent = letter(nick());
+    note.textContent = color ?? "Dostaniesz wolny kolor. Stuknij, aby wybrać.";
+  };
+  draw();
+  return h("div", { className: "rows" }, h("button", { onclick: () => pickColor(myColor() ?? PALETTE[0]![0], nick(), draw) },
+    face, h("span", { className: "grow" }, "Twój kolor", note)));
 }
 
 function home() {
@@ -176,7 +208,7 @@ function home() {
     h("h2", {}, "Impostor"),
     h("p", { className: "muted" }, "Wszyscy mają to samo hasło oprócz impostora. Mówcie na głos po jednym słowie i odkryjcie, kto blefuje."),
     field("name", "Twój nick", { maxLength: 14, value: localStorage.getItem("name") ?? "", autocomplete: "nickname" }),
-    h("div", { className: "section" }, h("h6", {}, "Twój kolor"), swatches(myColor(), (color) => localStorage.setItem("color", String(color)))),
+    colorRow(),
     resume && button(resume.roundNo ? `Wróć do gry (runda ${resume.roundNo})` : "Wróć do gry", "login", "large wide", () => send({ t: "resume" })),
     invited && button("Dołącz do gry", "login", "large wide", () => enter({ t: "join", code: invited })),
     button("Nowy pokój", "add", invited || resume ? "large wide secondary" : "large wide", () => enter({ t: "create" })),

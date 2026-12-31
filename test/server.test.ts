@@ -1,36 +1,9 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-const PORT = 38217;
-let proc: Bun.Subprocess;
-beforeAll(async () => {
-  proc = Bun.spawn(["bun", "src/server.ts"], { cwd: `${import.meta.dir}/..`, env: { ...process.env, PORT: String(PORT), NODE_ENV: "production" }, stdout: "ignore" });
-  for (let i = 0; i < 50; i++) { try { await fetch(`http://localhost:${PORT}/healthz`); return; } catch { await Bun.sleep(100); } }
-  throw new Error("server did not start");
-});
-afterAll(() => proc.kill());
-
-class Client {
-  room: any = null; resume: any = null; token = ""; errors: string[] = []; ws: WebSocket;
-  constructor(token = "", code = "") {
-    this.ws = new WebSocket(`ws://localhost:${PORT}/ws`);
-    this.ws.onopen = () => this.send({ t: "hello", token, code });
-    this.ws.onmessage = (e) => {
-      const m = JSON.parse(String(e.data));
-      if (m.t === "welcome") this.token = m.token;
-      if (m.t === "state") { this.room = m.room; this.resume = m.resume; }
-      if (m.t === "error") this.errors.push(m.message);
-    };
-  }
-  send(m: object) { this.ws.send(JSON.stringify(m)); }
-}
-async function until(f: () => unknown) {
-  for (let i = 0; i < 200; i++) { if (f()) return; await Bun.sleep(20); }
-  throw new Error(`timed out: ${f}`);
-}
-async function clients(n: number) {
-  const cs = Array.from({ length: n }, () => new Client());
-  await until(() => cs.every((c) => c.token));
-  return cs;
-}
+import { Client, TestServer, until } from "./client";
+const server = new TestServer(38217);
+const clients = (n: number) => server.clients(n);
+beforeAll(() => server.start());
+afterAll(() => server.destroy());
 
 test("invite code, join, play, reconnect to the same seat, kick", async () => {
   const [host, a, b, c] = await clients(4);
@@ -57,7 +30,7 @@ test("invite code, join, play, reconnect to the same seat, kick", async () => {
   const before = a!.room;
   a!.ws.close();
   await until(() => host!.room.players.some((p: any) => p.away));
-  const again = new Client(a!.token);
+  const again = new Client(server.port, a!.token);
   await until(() => again.room);
   expect(again.room.you).toBe(before.you);
   expect(again.room.round).toEqual(before.round);
@@ -65,7 +38,7 @@ test("invite code, join, play, reconnect to the same seat, kick", async () => {
 
 test("leaving and coming back: button, reopened browser, invite link, other room", async () => {
   const [a, b, c] = await clients(3);
-  a!.send({ t: "create", name: "A", color: 4 });
+  a!.send({ t: "create", name: "A", color: "#abc" });
   await until(() => a!.room);
   const code = a!.room.code;
   for (const x of [b!, c!]) { x.send({ t: "join", code, name: "X" }); await until(() => x.room); }
@@ -84,9 +57,9 @@ test("leaving and coming back: button, reopened browser, invite link, other room
   b!.send({ t: "leave" });
   await until(() => b!.room === null);
   b!.ws.close();
-  const home = new Client(b!.token);
+  const home = new Client(server.port, b!.token);
   await until(() => home.resume?.code === code);
-  const link = new Client(b!.token, code);
+  const link = new Client(server.port, b!.token, code);
   await until(() => link.room?.round);
   expect(link.room.round).toEqual(card);
 
@@ -97,5 +70,5 @@ test("leaving and coming back: button, reopened browser, invite link, other room
   await until(() => link.room?.code === code);
   expect(link.room.players.length).toBe(3);
   expect(link.room.round).toEqual(card);
-  expect(a!.room.players[0].color).toBe(4);
+  expect(a!.room.players[0].color).toBe("#aabbcc");
 });
