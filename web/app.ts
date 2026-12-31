@@ -10,7 +10,7 @@ const main = $("main"), toast = $("toast"), composer = $<HTMLFormElement>("compo
 // Some browsers block storage, and then even touching it throws. The game still works, but a reload loses the seat.
 const memory = new Map<string, string>();
 const saved = {
-  get(key: string) { try { return localStorage.getItem(key); } catch { return memory.get(key) ?? null; } },
+  get(key: string) { try { return memory.get(key) ?? localStorage.getItem(key); } catch { return null; } },
   set(key: string, value: string) { try { localStorage.setItem(key, value); } catch { memory.set(key, value); } },
 };
 
@@ -61,12 +61,20 @@ const linkCode = () => location.pathname.match(/^\/r\/([A-Za-z]+)$/)?.[1]?.toUpp
 function connect() {
   if (ws && ws.readyState <= WebSocket.OPEN) return;
   const sock = (ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`));
+  // A connection can also hang without ever failing, most often in the browsers built into other apps.
+  const hung = setTimeout(() => {
+    if (sock !== ws) return;
+    ws = undefined;
+    ready = false;
+    sock.close();
+    connect();
+  }, 5000);
   sock.onopen = () => sock.send(JSON.stringify({ t: "hello", token: saved.get("token"), code: linkCode() }));
   sock.onmessage = (e) => {
     if (sock !== ws) return;
     lastMessage = performance.now();
     const m = JSON.parse(e.data) as ServerMessage;
-    if (m.t === "welcome") { saved.set("token", m.token); ready = true; toast.classList.remove("active"); }
+    if (m.t === "welcome") { clearTimeout(hung); saved.set("token", m.token); ready = true; toast.classList.remove("active"); }
     if (m.t === "error") say(m.message);
     if (m.t === "state") {
       room = m.room;
@@ -78,6 +86,7 @@ function connect() {
     }
   };
   sock.onclose = (e) => {
+    clearTimeout(hung);
     if (sock !== ws) return;
     ready = false;
     if (e.code === 4000) return say("Gra jest otwarta w innej karcie");
@@ -123,7 +132,7 @@ function enter(m: object) {
   saved.set("name", name.value.trim());
   m = { ...m, color: myColor() };
   // Tapped before the connection was up: go in as soon as it is.
-  if (ready) send({ ...m, name: name.value }); else pending = { ...m, name: name.value };
+  if (ready) send({ ...m, name: name.value }); else { pending = { ...m, name: name.value }; say("Łączę, zaraz wejdziesz…"); }
 }
 
 function field(id: string, label: string, props: Partial<HTMLInputElement>) {
@@ -209,6 +218,13 @@ function colorRow() {
     face, h("span", { className: "grow" }, "Twój kolor", note)));
 }
 
+/** Browsers built into other apps: Android WebView, iOS without Safari, and the common social apps. */
+const inApp = /; wv\)|FBA[NV]|Instagram|Messenger/.test(navigator.userAgent) || (/iPhone|iPad/.test(navigator.userAgent) && !/Safari\//.test(navigator.userAgent));
+
+async function copyLink() {
+  try { await navigator.clipboard.writeText(location.href); say("Skopiowano link"); } catch { say(location.href); }
+}
+
 function home() {
   const invited = linkCode();
   return [
@@ -219,6 +235,8 @@ function home() {
     invited && button("Dołącz do gry", "login", "large wide", () => enter({ t: "join", code: invited })),
     resume && button(`${invited ? "Wróć do poprzedniej gry" : "Wróć do gry"}${resume.roundNo ? ` (runda ${resume.roundNo})` : ""}`, "login", invited ? "large wide secondary" : "large wide", () => send({ t: "resume" })),
     button("Nowy pokój", "add", invited || resume ? "large wide secondary" : "large wide", () => enter({ t: "create" })),
+    inApp && h("p", { className: "muted" }, "To okno innej aplikacji, a nie zwykła przeglądarka. Jeśli coś nie działa, otwórz link w przeglądarce."),
+    inApp && button("Skopiuj link", "share", "transparent wide", copyLink),
     !invited && !resume && h("p", { className: "muted" }, "Jedna osoba tworzy pokój i wysyła reszcie link."),
   ];
 }
