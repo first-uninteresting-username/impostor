@@ -45,7 +45,6 @@ export class Room {
   get host() { return (this.players.find((p) => p.goneSince === null) ?? this.players[0])?.id; }
   get full() { return this.players.length >= RULES.maxPlayers; }
   get between() { return this.phase === "lobby" || this.phase === "results"; }
-  get awake() { return this.players.some((p) => p.goneSince === null); }
   private pick<T>(xs: T[]): T { return xs[Math.floor(this.random() * xs.length)]!; }
   private name(id: string) { return this.players.find((p) => p.id === id)?.name ?? "?"; }
   private needHost(id: string) { if (id !== this.host) throw new RuleError("To może zrobić tylko gospodarz"); }
@@ -162,11 +161,6 @@ export class Room {
     this.phase = "results";
   }
 
-  /** The entry in the room list. */
-  summary() {
-    return { code: this.code, names: this.players.map((p) => p.name), maxPlayers: RULES.maxPlayers, waiting: this.between, roundNo: this.roundNo };
-  }
-
   /** What one player may see. Secrets must only leave the server through here. */
   view(id: string) {
     const r = this.phase === "lobby" ? null : this.round;
@@ -197,4 +191,3 @@ export class Room {
 }
 
 export type View = ReturnType<Room["view"]>;
-export type Lobby = ReturnType<Room["summary"]>;

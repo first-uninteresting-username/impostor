@@ -1,5 +1,5 @@
 import { ALL_CATEGORIES, CATEGORIES } from "../src/categories";
-import type { Lobby, View } from "../src/game";
+import type { View } from "../src/game";
 import type { ServerMessage } from "../src/server";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -22,7 +22,6 @@ const button = (label: string, name: string, className: string, onclick: () => v
 
 let ws: WebSocket | undefined;
 let room: View | null = null;
-let lobbies: Lobby[] = [];
 let ready = false;
 let pending: object | null = null;
 let peeking = false;
@@ -50,7 +49,6 @@ function connect() {
     const m = JSON.parse(e.data) as ServerMessage;
     if (m.t === "welcome") { sessionStorage.setItem("token", m.token); ready = true; toast.classList.remove("active"); }
     if (m.t === "error") say(m.message);
-    if (m.t === "lobbies") { lobbies = m.lobbies; renderLobbies(); }
     if (m.t === "state") {
       room = m.room;
       if (!room && pending) send(pending);
@@ -101,26 +99,15 @@ function avatar(v: View, id: string, name: string) {
 }
 
 function home() {
-  const invited = location.pathname.match(/^\/r\/([A-Za-z]{4})/)?.[1];
+  const invited = location.pathname.match(/^\/r\/([A-Za-z]+)$/)?.[1];
   return [
     h("h2", {}, "Impostor"),
     h("p", { className: "muted" }, "Wszyscy znają hasło oprócz impostora. Mówcie na głos po jednym słowie i odkryjcie, kto blefuje."),
     field("name", "Twój nick", { maxLength: 14, value: localStorage.getItem("name") ?? "", autocomplete: "nickname" }),
     invited && button("Dołącz do gry", "login", "large wide", () => enter({ t: "join", code: invited })),
-    h("div", { className: "section", id: "lobbies" }),
-    button("Nowy pokój", "add", "large wide secondary", () => enter({ t: "create" })),
+    button("Nowy pokój", "add", invited ? "large wide secondary" : "large wide", () => enter({ t: "create" })),
+    !invited && h("p", { className: "muted" }, "Jedna osoba tworzy pokój i wysyła reszcie link."),
   ];
-}
-
-function renderLobbies() {
-  const box = document.getElementById("lobbies");
-  if (!box) return;
-  box.replaceChildren(h("h6", {}, "Otwarte pokoje"), lobbies.length
-    ? h("div", { className: "rows" }, ...lobbies.map((l) =>
-      h("button", { onclick: () => enter({ t: "join", code: l.code }) }, icon("group"),
-        h("span", { className: "grow" }, l.names.join(", "), h("small", {}, l.waiting ? "Stuknij, aby dołączyć" : `Trwa runda ${l.roundNo}, zagrasz od następnej`)),
-        h("span", { className: "end" }, `${l.names.length}/${l.maxPlayers}`))))
-    : h("p", { className: "muted" }, "Jeszcze żadnego nie ma. Jedna osoba tworzy pokój, reszta zobaczy go tutaj."));
 }
 
 const people = (v: View, note: (p: View["players"][number]) => string, list = v.players) =>
@@ -237,7 +224,8 @@ function body(v: View): Child[] {
   switch (v.phase) {
     case "lobby":
       return [
-        h("p", { className: "muted" }, "Pozostali znajdą ten pokój na liście po wejściu na stronę."),
+        button("Wyślij zaproszenie", "share", "large wide secondary", () => share(v.code)),
+        h("p", { className: "muted" }, "Do pokoju można wejść tylko z linku."),
         h("div", { className: "section" }, h("h6", {}, `Gracze ${v.players.length}/${v.maxPlayers}`), people(v, (p) => (p.id === v.host ? "gospodarz" : ""))),
         ...controls(v, "Zaczynamy"),
       ];
@@ -290,7 +278,7 @@ function render() {
   main.className = v ? "" : "home";
   main.replaceChildren(...(v ? body(v) : home()).filter((k): k is Node => !!k));
   main.scrollTop = changed ? 0 : scroll;
-  if (!v) { renderLobbies(); $("top").replaceChildren(); return; }
+  if (!v) { $("top").replaceChildren(); return; }
 
   const back = h("button", { className: "circle transparent", onclick: () => {
     if (v.phase === "lobby" || !v.round?.playing) send({ t: "leave" });

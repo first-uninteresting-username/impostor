@@ -1,11 +1,10 @@
 import type { ServerWebSocket } from "bun";
 import index from "../web/index.html";
-import { Room, RuleError, type Lobby, type View } from "./game";
+import { Room, RuleError, type View } from "./game";
 
 export type ServerMessage =
   | { t: "welcome"; token: string }
   | { t: "state"; room: View | null }
-  | { t: "lobbies"; lobbies: Lobby[] }
   | { t: "error"; message: string };
 
 type Session = { id: string; token: string; room: Room | null; ws: ServerWebSocket<Data> | null; lastSeen: number };
@@ -25,24 +24,12 @@ function broadcast(room: Room) {
 }
 function createRoom() {
   if (rooms.size >= MAX_ROOMS) throw new RuleError("Serwer jest pełny, spróbuj za chwilę");
-  let code: string;
-  do code = Array.from({ length: 4 }, () => ALPHABET[Math.floor(secureRandom() * ALPHABET.length)]).join("");
+  let code: string; // the invite link is the only way in, so it must not be guessable
+  do code = Array.from({ length: 10 }, () => ALPHABET[Math.floor(secureRandom() * ALPHABET.length)]).join("");
   while (rooms.has(code));
   const room = new Room(code, secureRandom);
   rooms.set(code, room);
   return room;
-}
-
-/** Rooms with at least one phone awake; waiting ones first. */
-function openRooms() {
-  return [...rooms.values()].filter((r) => !r.full && r.awake)
-    .sort((a, b) => Number(b.between) - Number(a.between) || b.players.length - a.players.length);
-}
-const lobbyList = (): ServerMessage => ({ t: "lobbies", lobbies: openRooms().slice(0, 30).map((r) => r.summary()) });
-
-function sendHome(s: Session) {
-  send(s.ws, { t: "state", room: null });
-  send(s.ws, lobbyList());
 }
 
 function leave(s: Session) {
@@ -72,7 +59,7 @@ function handle(ws: ServerWebSocket<Data>, m: Record<string, unknown>) {
     old?.close(4000, "replaced");
     send(ws, { t: "welcome", token: s.token });
     if (s.room) { s.room.setConnected(s.id, true, now); broadcast(s.room); }
-    else sendHome(s);
+    else send(s.ws, { t: "state", room: null });
     return;
   }
   const s = ws.data.session;
@@ -94,7 +81,7 @@ function handle(ws: ServerWebSocket<Data>, m: Record<string, unknown>) {
     s.room = room;
     return broadcast(room);
   }
-  if (m.t === "leave") { leave(s); return sendHome(s); }
+  if (m.t === "leave") { leave(s); return send(s.ws, { t: "state", room: null }); }
 
   const room = s.room;
   if (!room) return;
@@ -109,7 +96,7 @@ function handle(ws: ServerWebSocket<Data>, m: Record<string, unknown>) {
       const target = byId.get(str(m.target));
       if (room.host !== s.id || !target || target === s || target.room !== room) return;
       leave(target);
-      sendHome(target);
+      send(target.ws, { t: "state", room: null });
       return send(target.ws, { t: "error", message: "Gospodarz usunął cię z pokoju" });
     }
     default: return;
@@ -159,15 +146,9 @@ const server = Bun.serve<Data>({
   },
 });
 
-let lastLobbies = "";
 setInterval(() => {
   const now = Date.now();
   for (const room of rooms.values()) for (const id of room.expired(now)) leave(byId.get(id)!);
-  const list = lobbyList(), json = JSON.stringify(list);
-  if (json !== lastLobbies) {
-    lastLobbies = json;
-    for (const s of sessions.values()) if (!s.room) send(s.ws, list);
-  }
   for (const s of sessions.values())
     if (!s.ws && !s.room && now - s.lastSeen > 60_000) { sessions.delete(s.token); byId.delete(s.id); }
 }, 500);

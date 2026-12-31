@@ -9,7 +9,7 @@ beforeAll(async () => {
 afterAll(() => proc.kill());
 
 class Client {
-  room: any = null; lobbies: any[] = []; token = ""; errors: string[] = []; ws: WebSocket;
+  room: any = null; token = ""; errors: string[] = []; ws: WebSocket;
   constructor(token = "") {
     this.ws = new WebSocket(`ws://localhost:${PORT}/ws`);
     this.ws.onopen = () => this.send({ t: "hello", token });
@@ -17,7 +17,6 @@ class Client {
       const m = JSON.parse(String(e.data));
       if (m.t === "welcome") this.token = m.token;
       if (m.t === "state") this.room = m.room;
-      if (m.t === "lobbies") this.lobbies = m.lobbies;
       if (m.t === "error") this.errors.push(m.message);
     };
   }
@@ -33,13 +32,14 @@ async function clients(n: number) {
   return cs;
 }
 
-test("room list, join, play, reconnect to the same seat, kick", async () => {
+test("invite code, join, play, reconnect to the same seat, kick", async () => {
   const [host, a, b, c] = await clients(4);
   host!.send({ t: "create", name: "Sam" });
-  await until(() => a!.lobbies.length === 1);
+  await until(() => host!.room);
+  expect(host!.room.code).toMatch(/^[A-Z]{10}$/);
   a!.send({ t: "join", code: "????", name: "A" });
   await until(() => a!.errors.length === 1);
-  for (const x of [a!, b!, c!]) { x.send({ t: "join", code: a!.lobbies[0].code, name: "Sam" }); await until(() => x.room); }
+  for (const x of [a!, b!, c!]) { x.send({ t: "join", code: host!.room.code, name: "Sam" }); await until(() => x.room); }
   await until(() => host!.room.players.length === 4);
   expect(host!.room.players.map((p: any) => p.name)).toEqual(["Sam", "Sam 2", "Sam 3", "Sam 4"]);
 
