@@ -7,6 +7,13 @@ import type { ServerMessage } from "../src/server";
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const main = $("main"), toast = $("toast"), composer = $<HTMLFormElement>("composer"), text = $<HTMLInputElement>("text");
 
+// Some browsers block storage, and then even touching it throws. The game still works, but a reload loses the seat.
+const memory = new Map<string, string>();
+const saved = {
+  get(key: string) { try { return localStorage.getItem(key); } catch { return memory.get(key) ?? null; } },
+  set(key: string, value: string) { try { localStorage.setItem(key, value); } catch { memory.set(key, value); } },
+};
+
 const dark = matchMedia("(prefers-color-scheme: dark)");
 const theme = () => { document.body.className = dark.matches ? "dark" : "light"; };
 dark.addEventListener("change", theme);
@@ -54,12 +61,12 @@ const linkCode = () => location.pathname.match(/^\/r\/([A-Za-z]+)$/)?.[1]?.toUpp
 function connect() {
   if (ws && ws.readyState <= WebSocket.OPEN) return;
   const sock = (ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`));
-  sock.onopen = () => sock.send(JSON.stringify({ t: "hello", token: localStorage.getItem("token"), code: linkCode() }));
+  sock.onopen = () => sock.send(JSON.stringify({ t: "hello", token: saved.get("token"), code: linkCode() }));
   sock.onmessage = (e) => {
     if (sock !== ws) return;
     lastMessage = performance.now();
     const m = JSON.parse(e.data) as ServerMessage;
-    if (m.t === "welcome") { localStorage.setItem("token", m.token); ready = true; toast.classList.remove("active"); }
+    if (m.t === "welcome") { saved.set("token", m.token); ready = true; toast.classList.remove("active"); }
     if (m.t === "error") say(m.message);
     if (m.t === "state") {
       room = m.room;
@@ -113,7 +120,7 @@ $("leave-ok").onclick = () => { $<HTMLDialogElement>("leave").close(); send({ t:
 function enter(m: object) {
   const name = $<HTMLInputElement>("name");
   if (!name.value.trim()) { name.focus(); return say("Najpierw wpisz swój nick"); }
-  localStorage.setItem("name", name.value.trim());
+  saved.set("name", name.value.trim());
   m = { ...m, color: myColor() };
   // Tapped before the connection was up: go in as soon as it is.
   if (ready) send({ ...m, name: name.value }); else pending = { ...m, name: name.value };
@@ -136,9 +143,9 @@ function avatar(v: View, id: string, name: string) {
 
 /** The saved color, or null to get a free one from the server. */
 function myColor() {
-  const saved = localStorage.getItem("color");
-  if (saved && /^\d$/.test(saved)) return PALETTE[Number(saved)]![0]; // saved by an older version
-  return parseHex(saved);
+  const color = saved.get("color");
+  if (color && /^\d$/.test(color)) return PALETTE[Number(color)]![0]; // saved by an older version
+  return parseHex(color);
 }
 
 function pickColor(current: string, name: string, done: (hex: string) => void) {
@@ -171,7 +178,7 @@ function pickColor(current: string, name: string, done: (hex: string) => void) {
   $("color-form").onsubmit = (e) => {
     e.preventDefault();
     if (!chosen) return;
-    localStorage.setItem("color", chosen);
+    saved.set("color", chosen);
     dialog.close();
     done(chosen);
   };
@@ -189,7 +196,7 @@ function myAvatar(v: View, name: string) {
 
 /** The color row on the home screen. */
 function colorRow() {
-  const nick = () => $<HTMLInputElement>("name")?.value.trim() || localStorage.getItem("name") || "?";
+  const nick = () => $<HTMLInputElement>("name")?.value.trim() || saved.get("name") || "?";
   const face = h("span", { className: "avatar" }), note = h("small");
   const draw = () => {
     const color = myColor();
@@ -207,10 +214,10 @@ function home() {
   return [
     h("h2", {}, "Impostor"),
     h("p", { className: "muted" }, "Wszyscy mają to samo hasło oprócz impostora. Mówcie na głos po jednym słowie i odkryjcie, kto blefuje."),
-    field("name", "Twój nick", { maxLength: 14, value: localStorage.getItem("name") ?? "", autocomplete: "nickname" }),
+    field("name", "Twój nick", { maxLength: 14, value: saved.get("name") ?? "", autocomplete: "nickname" }),
     colorRow(),
-    resume && button(resume.roundNo ? `Wróć do gry (runda ${resume.roundNo})` : "Wróć do gry", "login", "large wide", () => send({ t: "resume" })),
     invited && button("Dołącz do gry", "login", "large wide", () => enter({ t: "join", code: invited })),
+    resume && button(`${invited ? "Wróć do poprzedniej gry" : "Wróć do gry"}${resume.roundNo ? ` (runda ${resume.roundNo})` : ""}`, "login", invited ? "large wide secondary" : "large wide", () => send({ t: "resume" })),
     button("Nowy pokój", "add", invited || resume ? "large wide secondary" : "large wide", () => enter({ t: "create" })),
     !invited && !resume && h("p", { className: "muted" }, "Jedna osoba tworzy pokój i wysyła reszcie link."),
   ];
@@ -423,11 +430,11 @@ function render() {
   const next = v ? `${v.code}:${v.phase}` : `home:${resume?.code}`;
   const changed = next !== screen;
   if (!v && !changed) return; // keep whatever is typed on the home screen
-  const first = !screen;
+  const left = !v && screen && !screen.startsWith("home:"); // was in a room until now
   screen = next;
   if (v && location.pathname !== `/r/${v.code}`) history.replaceState(null, "", `/r/${v.code}`);
-  if (!v && !first) history.replaceState(null, "", "/");
-  if (changed) for (const d of document.querySelectorAll("dialog")) d.close();
+  if (left) history.replaceState(null, "", "/");
+  if (changed) for (const d of document.querySelectorAll("dialog")) d.close?.();
 
   const scroll = main.scrollTop, atEnd = main.scrollHeight - scroll - main.clientHeight < 80;
   main.className = v ? "" : "home";

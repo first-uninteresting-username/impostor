@@ -167,19 +167,29 @@ function handle(ws: ServerWebSocket<Data>, m: Record<string, unknown>) {
   if (rooms.size) console.log(`Restored rooms: ${rooms.size}`);
 }
 
+// In the built server the page is a list of files, which we serve ourselves to control caching. Without this, a phone
+// can keep an old page after an update, and the scripts that page asks for no longer exist.
+type Built = { index: string; files?: { path: string; headers: Record<string, string> }[] };
+const built = index as unknown as Built;
+const file = (path: string, headers: Record<string, string>) => () => new Response(Bun.file(`${import.meta.dir}/${path}`), { headers });
+const page = built.files ? file(built.index, { "content-type": "text/html;charset=utf-8", "cache-control": "no-cache" }) : index;
+const assets = Object.fromEntries((built.files ?? []).filter((f) => f.path !== built.index).map((f) =>
+  [f.path.slice(1), file(f.path, { ...f.headers, "cache-control": "public, max-age=31536000, immutable" })]));
+
 const server = Bun.serve<Data>({
   port: Number(process.env.PORT ?? 3000),
   development: process.env.NODE_ENV !== "production",
   routes: {
-    "/": index,
-    "/r/:code": index,
+    ...assets,
+    "/": page,
+    "/r/:code": page,
     "/healthz": () => new Response("ok"),
     "/ws": (req, server) =>
       server.upgrade(req, { data: { session: null, budget: 20, refilled: Date.now() } })
         ? undefined
         : new Response("WebSocket only", { status: 426 }),
   },
-  fetch: () => new Response("Not found", { status: 404 }),
+  fetch: () => new Response("Not found", { status: 404, headers: { "cache-control": "no-store" } }),
   websocket: {
     maxPayloadLength: 2_048,
     idleTimeout: 30,
